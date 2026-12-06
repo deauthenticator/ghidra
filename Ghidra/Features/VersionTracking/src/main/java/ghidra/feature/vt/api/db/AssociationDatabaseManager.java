@@ -4,9 +4,9 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *      http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -25,11 +25,12 @@ import ghidra.feature.vt.api.impl.*;
 import ghidra.feature.vt.api.main.*;
 import ghidra.feature.vt.api.util.VTAssociationStatusException;
 import ghidra.framework.data.OpenMode;
-import ghidra.program.database.DBObjectCache;
+import ghidra.program.database.DbCache;
+import ghidra.program.database.DbFactory;
 import ghidra.program.model.address.Address;
 import ghidra.util.Lock;
+import ghidra.util.Lock.Closeable;
 import ghidra.util.exception.*;
-import ghidra.util.task.TaskLauncher;
 import ghidra.util.task.TaskMonitor;
 
 public class AssociationDatabaseManager implements VTAssociationManager {
@@ -39,10 +40,10 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 	private VTAssociationTableDBAdapter associationTableAdapter;
 
 	private VTMatchMarkupItemTableDBAdapter markupItemTableAdapter;
-	private DBObjectCache<MarkupItemStorageDB> markupItemCache;
+	private DbCache<MarkupItemStorageDB> markupItemCache;
 	private List<AssociationHook> associationHooks = new ArrayList<>();
-	private DBObjectCache<VTAssociationDB> associationCache;
-	private AcceptedStatusCache acceptedStatusCache = new AcceptedStatusCache();
+	private DbCache<VTAssociationDB> associationCache;
+	private AcceptedStatusCache acceptedStatusCache;
 	Lock lock;
 
 	public static AssociationDatabaseManager createAssociationManager(DBHandle dbHandle,
@@ -67,16 +68,8 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 	AssociationDatabaseManager(VTSessionDB session) {
 		this.session = session;
 		lock = session.getLock();
-		associationCache = new DBObjectCache<>(10);
-		markupItemCache = new DBObjectCache<>(10);
-	}
-
-	/**
-	 * Called when an existing session has been initialized with its programs.  This is not called
-	 * when a new session is created.
-	 */
-	void sessionInitialized() {
-		acceptedStatusCache.initialize();
+		associationCache = new DbCache<>(new AssociationFactory(), lock, 10);
+		markupItemCache = new DbCache<>(new MarkupFactory(), lock, 10);
 	}
 
 	public Collection<MarkupItemStorageDB> getAppliedMarkupItems(TaskMonitor monitor,
@@ -84,8 +77,7 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 
 		Collection<MarkupItemStorageDB> items = new ArrayList<>();
 		VTAssociationDB associationDB = (VTAssociationDB) association;
-		try {
-			lock.acquire();
+		try (Closeable _ = lock.read()) {
 			int recordCount = markupItemTableAdapter.getRecordCount();
 			if (recordCount == 0) {
 				recordCount = 1; // to give the appearance of progress
@@ -98,7 +90,7 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 			while (records.hasNext()) {
 				monitor.checkCancelled();
 				DBRecord record = records.next();
-				items.add(getMarkupItemForRecord(record));
+				items.add(markupItemCache.getCachedInstance(record));
 				monitor.incrementProgress(1);
 			}
 
@@ -106,9 +98,6 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		}
 		catch (IOException e) {
 			session.dbError(e);
-		}
-		finally {
-			lock.release();
 		}
 		return items;
 	}
@@ -148,20 +137,6 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		}
 	}
 
-	private MarkupItemStorageDB getMarkupItemForRecord(DBRecord markupItemRecord) {
-		try {
-			lock.acquire();
-			MarkupItemStorageDB markupItem = markupItemCache.get(markupItemRecord);
-			if (markupItem == null) {
-				markupItem = new MarkupItemStorageDB(markupItemRecord, markupItemCache, this);
-			}
-			return markupItem;
-		}
-		finally {
-			lock.release();
-		}
-	}
-
 	Address getDestinationAddressFromLong(long longValue) {
 		return session.getDestinationAddressFromLong(longValue);
 	}
@@ -188,7 +163,8 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 
 		try {
 			DBRecord record = markupItemTableAdapter.createMarkupItemRecord(markupItem);
-			MarkupItemStorageDB appliedMarkupItem = getMarkupItemForRecord(record);
+			MarkupItemStorageDB appliedMarkupItem = new MarkupItemStorageDB(record, this);
+			markupItemCache.add(appliedMarkupItem);
 			return appliedMarkupItem;
 		}
 		catch (IOException e) {
@@ -210,20 +186,16 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		long sourceLong = session.getLongFromSourceAddress(sourceAddress);
 		long destinationLong = session.getLongFromDestinationAddress(destinationAddress);
 
-		boolean isBlocked = isBlocked(sourceAddress, destinationAddress);
-
 		VTAssociationDB newAssociation = null;
-		try {
-			lock.acquire();
+		try (Closeable _ = lock.write()) {
+			boolean isBlocked = isBlocked(sourceAddress, destinationAddress);
 			DBRecord record = associationTableAdapter.insertRecord(sourceLong, destinationLong,
 				type, isBlocked ? BLOCKED : AVAILABLE, 0);
-			newAssociation = new VTAssociationDB(this, associationCache, record);
+			newAssociation = new VTAssociationDB(this, record);
+			associationCache.add(newAssociation);
 		}
 		catch (IOException e) {
 			session.dbError(e);
-		}
-		finally {
-			lock.release();
 		}
 		session.setChanged(VTEvent.ASSOCIATION_ADDED, null, newAssociation);
 		return newAssociation;
@@ -262,8 +234,20 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		return isBlocked(association.getSourceAddress(), association.getDestinationAddress());
 	}
 
+	// called with a write lock
 	private boolean isBlocked(Address sourceAddress, Address destinationAddress) {
-		return acceptedStatusCache.isBlocked(sourceAddress, destinationAddress);
+		AcceptedStatusCache statusCache = getAcceptedStatusCache();
+		return statusCache.isBlocked(sourceAddress, destinationAddress);
+	}
+
+	private AcceptedStatusCache getAcceptedStatusCache() {
+		AcceptedStatusCache local = acceptedStatusCache;
+		if (local == null) {
+			local = new AcceptedStatusCache();
+			local.initialize();
+			acceptedStatusCache = local;
+		}
+		return local;
 	}
 
 	@Override
@@ -274,33 +258,28 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 	@Override
 	public List<VTAssociation> getAssociations() {
 		List<VTAssociation> list = new ArrayList<>();
-		lock.acquire();
-		try {
+		try (Closeable _ = lock.read()) {
 			RecordIterator iterator = associationTableAdapter.getRecords();
 			for (; iterator.hasNext();) {
 				DBRecord nextRecord = iterator.next();
-				list.add(getAssociationForRecord(nextRecord));
+				list.add(associationCache.getCachedInstance(nextRecord));
 			}
 		}
 		catch (IOException e) {
 			session.dbError(e);
-		}
-		finally {
-			lock.release();
 		}
 		return list;
 	}
 
 	@Override
 	public VTAssociation getAssociation(Address sourceAddress, Address destinationAddress) {
-		lock.acquire();
-		try {
+		try (Closeable _ = lock.read()) {
 			long addressKey = session.getLongFromSourceAddress(sourceAddress);
 			RecordIterator iterator =
 				associationTableAdapter.getRecordsForSourceAddress(addressKey);
 			while (iterator.hasNext()) {
 				DBRecord record = iterator.next();
-				VTAssociationDB associationDB = getAssociationForRecord(record);
+				VTAssociationDB associationDB = associationCache.getCachedInstance(record);
 				if (associationDB.getDestinationAddress().equals(destinationAddress)) {
 					return associationDB;
 				}
@@ -308,9 +287,6 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		}
 		catch (IOException e) {
 			session.dbError(e);
-		}
-		finally {
-			lock.release();
 		}
 		return null;
 	}
@@ -323,7 +299,7 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 				associationTableAdapter.getRecordsForSourceAddress(addressKey);
 			while (iterator.hasNext()) {
 				DBRecord record = iterator.next();
-				VTAssociationDB associationDB = getAssociationForRecord(record);
+				VTAssociationDB associationDB = associationCache.getCachedInstance(record);
 				Address dbDestinatonAddress = associationDB.getDestinationAddress();
 				if (destinationAddress.equals(dbDestinatonAddress)) {
 					return associationDB;
@@ -337,67 +313,24 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		return null;
 	}
 
-	private VTAssociationDB getAssociationForRecord(DBRecord record) {
-		if (record == null) {
-			throw new AssertException("How can we have a null record?!!!");
-		}
-		try {
-			lock.acquire();
-			VTAssociationDB associationDB = associationCache.get(record);
-			if (associationDB == null) {
-				associationDB = new VTAssociationDB(this, associationCache, record);
-			}
-			return associationDB;
-		}
-		finally {
-			lock.release();
-		}
-	}
-
-	VTAssociationDB getAssociation(long associationKey) {
-		try {
-			lock.acquire();
-			VTAssociationDB associationDB = associationCache.get(associationKey);
-			if (associationDB != null) {
-				return associationDB;
-			}
-			DBRecord record = associationTableAdapter.getRecord(associationKey);
-			if (record == null) {
-				return null;
-			}
-			return new VTAssociationDB(this, associationCache, record);
-		}
-		catch (IOException e) {
-			session.dbError(e);
-		}
-		finally {
-			lock.release();
-		}
-		return null;
-	}
-
 	public VTSessionDB getSession() {
 		return session;
 	}
 
 	@Override
 	public Collection<VTAssociation> getRelatedAssociationsBySourceAddress(Address sourceAddress) {
-		lock.acquire();
-		try {
+		try (Closeable _ = lock.read()) {
 			long sourceId = session.getLongFromSourceAddress(sourceAddress);
 			Set<DBRecord> relatedRecords =
 				associationTableAdapter.getRelatedAssociationRecordsBySourceAddress(sourceId);
 			List<VTAssociation> associations = new ArrayList<>();
 			for (DBRecord record : relatedRecords) {
-				associations.add(getAssociationForRecord(record));
+				associations.add(associationCache.getCachedInstance(record));
 			}
 			return associations;
 		}
 		catch (IOException e) {
 			session.dbError(e);
-		}
-		finally {
-			lock.release();
 		}
 		return Collections.emptyList();
 	}
@@ -405,22 +338,18 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 	@Override
 	public Collection<VTAssociation> getRelatedAssociationsByDestinationAddress(
 			Address destinationAddress) {
-		lock.acquire();
-		try {
+		try (Closeable _ = lock.read()) {
 			long destinationId = session.getLongFromDestinationAddress(destinationAddress);
 			Set<DBRecord> relatedRecords = associationTableAdapter
 					.getRelatedAssociationRecordsByDestinationAddress(destinationId);
 			List<VTAssociation> associations = new ArrayList<>();
 			for (DBRecord record : relatedRecords) {
-				associations.add(getAssociationForRecord(record));
+				associations.add(associationCache.getCachedInstance(record));
 			}
 			return associations;
 		}
 		catch (IOException e) {
 			session.dbError(e);
-		}
-		finally {
-			lock.release();
 		}
 		return Collections.emptyList();
 	}
@@ -428,8 +357,7 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 	@Override
 	public Collection<VTAssociation> getRelatedAssociationsBySourceAndDestinationAddress(
 			Address sourceAddress, Address destinationAddress) {
-		lock.acquire();
-		try {
+		try (Closeable _ = lock.read()) {
 			long sourceId = session.getLongFromSourceAddress(sourceAddress);
 			long destinationId = session.getLongFromDestinationAddress(destinationAddress);
 			Set<DBRecord> relatedRecords =
@@ -437,19 +365,17 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 					sourceId, destinationId);
 			List<VTAssociation> associations = new ArrayList<>();
 			for (DBRecord record : relatedRecords) {
-				associations.add(getAssociationForRecord(record));
+				associations.add(associationCache.getCachedInstance(record));
 			}
 			return associations;
 		}
 		catch (IOException e) {
 			session.dbError(e);
 		}
-		finally {
-			lock.release();
-		}
 		return Collections.emptyList();
 	}
 
+	// called with a write lock
 	void clearAcceptedAssociation(VTAssociation association) throws VTAssociationStatusException {
 
 		VTAssociationStatus status = association.getStatus();
@@ -473,7 +399,8 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 			}
 		}
 		else {
-			associationDB.setStatus(isBlocked(associationDB) ? BLOCKED : AVAILABLE);
+			boolean blocked = isBlocked(associationDB);
+			associationDB.setStatus(blocked ? BLOCKED : AVAILABLE);
 		}
 	}
 
@@ -564,7 +491,7 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 					sourceId, destinationId);
 			relatedRecords.remove(association.getRecord()); // don't change the given association
 			for (DBRecord record : relatedRecords) {
-				relatedAssociaitons.add(getAssociationForRecord(record));
+				relatedAssociaitons.add(associationCache.getCachedInstance(record));
 			}
 		}
 		catch (IOException e) {
@@ -580,17 +507,6 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		catch (IOException e) {
 			session.dbError(e);
 		}
-
-		VTAssociationDB association = getAssociationForRecord(record);
-		Address sourceAddress = association.getSourceAddress();
-		Address destinationAddress = association.getDestinationAddress();
-		VTAssociationStatus status = association.getStatus();
-		if (status == ACCEPTED) {
-			acceptedStatusCache.add(sourceAddress, destinationAddress);
-		}
-		else {
-			acceptedStatusCache.remove(sourceAddress, destinationAddress);
-		}
 	}
 
 	void updateMarkupRecord(DBRecord record) {
@@ -602,10 +518,35 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		}
 	}
 
+	// called with a write lock
+	void statusUpdated(DBRecord record, VTAssociationStatus oldStatus,
+			VTAssociationStatus newStatus) {
+
+		if (acceptedStatusCache == null) {
+			return; // cache not loaded; nothing to update
+		}
+
+		VTAssociationDB association = associationCache.getCachedInstance(record);
+		Address sourceAddress = association.getSourceAddress();
+		Address destinationAddress = association.getDestinationAddress();
+		AcceptedStatusCache statusCache = getAcceptedStatusCache();
+		if (oldStatus == ACCEPTED) {
+			statusCache.remove(sourceAddress, destinationAddress);
+		}
+		else if (newStatus == ACCEPTED) {
+			statusCache.add(sourceAddress, destinationAddress);
+		}
+	}
+
+	// called with a write lock
 	void invalidateCache() {
 		associationCache.invalidate();
 		markupItemCache.invalidate();
-		acceptedStatusCache.invalidate();
+
+		if (acceptedStatusCache != null) {
+			acceptedStatusCache.dispose();
+			acceptedStatusCache = null;
+		}
 	}
 
 	void addAssociationHook(AssociationHook hook) {
@@ -619,6 +560,7 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 	void removeMarkupRecord(long key) {
 		try {
 			markupItemTableAdapter.removeMarkupItemRecord(key);
+			markupItemCache.delete(key);
 		}
 		catch (IOException e) {
 			session.dbError(e);
@@ -631,12 +573,16 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		}
 	}
 
+	// not called with a lock; assume we will ignore any issues if background tasks are running
 	void dispose() {
-		acceptedStatusCache.dispose();
+		if (acceptedStatusCache != null) {
+			acceptedStatusCache.dispose();
+			acceptedStatusCache = null;
+		}
 	}
 
 	/**
-	 * A cache of accepted associations that allow this class to check isBlocked() quickly.  This
+	 * A cache of accepted associations that allows this class to check isBlocked() quickly.  This
 	 * was added to fix a major performance bottleneck.
 	 * <p>
 	 * The cache will be invalidated and cleared after an undo or redo event.  Once cleared, the
@@ -646,9 +592,9 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 	 * 
 	 * Assumptions:
 	 * <ul>
-	 *  <li>This isBlocked() method of class is used by background task threads, not the Swing
+	 *  <li>The isBlocked() method of class is used by background task threads, not the Swing
 	 *  thread.  This method will reload the cache when it is invalid.  Further, loading the cache
-	 *  in this case will require a lock.  To avoid deadlocks, isBlock() should only be used by
+	 *  in this case will require a lock.  To avoid deadlocks, isBlocked() should only be used by
 	 *  background threads and not the Swing thread.
 	 *  </li>
 	 * </ul>
@@ -660,88 +606,61 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		private boolean invalid = true;
 		private boolean disposed = false;
 
-		void dispose() {
-			lock.acquire();
-			try {
-				disposed = true;
-				invalidate();
-			}
-			finally {
-				lock.release();
-			}
+		void initialize() {
+			loadAcceptedAssociations();
 		}
 
-		void invalidate() {
-			lock.acquire();
-			try {
-				invalid = true;
-				acceptedSourceAssociations.clear();
-				acceptedDestinationAssociations.clear();
-			}
-			finally {
-				lock.release();
-			}
+		void dispose() {
+			disposed = true;
+			acceptedSourceAssociations.clear();
+			acceptedDestinationAssociations.clear();
 		}
 
 		void remove(Address sourceAddress, Address destinationAddress) {
-			lock.acquire();
-			try {
-				if (disposed || invalid) {
-					return;
-				}
-				acceptedSourceAssociations.remove(sourceAddress);
-				acceptedDestinationAssociations.remove(destinationAddress);
+			if (disposed || invalid) {
+				return;
 			}
-			finally {
-				lock.release();
-			}
+			acceptedSourceAssociations.remove(sourceAddress);
+			acceptedDestinationAssociations.remove(destinationAddress);
 		}
 
 		void add(Address sourceAddress, Address destinationAddress) {
-			lock.acquire();
-			try {
-				if (disposed || invalid) {
-					return;
-				}
-				acceptedSourceAssociations.add(sourceAddress);
-				acceptedDestinationAssociations.add(destinationAddress);
+			if (disposed || invalid) {
+				return;
 			}
-			finally {
-				lock.release();
-			}
+			acceptedSourceAssociations.add(sourceAddress);
+			acceptedDestinationAssociations.add(destinationAddress);
 		}
 
 		boolean isBlocked(Address sourceAddress, Address destinationAddress) {
 
-			lock.acquire();
-			try {
+			if (!invalid) {
+				return isBlockedInCache(sourceAddress, destinationAddress);
+			}
 
-				if (disposed) {
-					return true;
-				}
-
-				if (invalid) {
-					doLoadAcceptedAssociations(TaskMonitor.DUMMY);
-					if (invalid) { // some sort of error
-						return isBlockedInDb(sourceAddress, destinationAddress);
-					}
-				}
-
-				if (acceptedSourceAssociations.contains(sourceAddress)) {
-					return true;
-				}
-
-				if (acceptedDestinationAssociations.contains(destinationAddress)) {
-					return true;
+			// check the 'invalid' flag again, since it may have been changed between our locks
+			if (invalid) {
+				loadAcceptedAssociations();
+				if (invalid) { // loading didn't finish; perform a slow lookup
+					return isBlockedInDb(sourceAddress, destinationAddress);
 				}
 			}
-			finally {
-				lock.release();
-			}
-			return false;
+
+			return isBlockedInCache(sourceAddress, destinationAddress);
+		}
+
+		// Note: we assume the client holds a lock when calling this method
+		private boolean isBlockedInCache(Address sourceAddress, Address destinationAddress) {
+			return disposed || acceptedSourceAssociations.contains(sourceAddress) ||
+				acceptedDestinationAssociations.contains(destinationAddress);
 		}
 
 		private boolean isBlockedInDb(Address sourceAddress, Address destinationAddress) {
+
+			if (disposed) {
+				return true;
+			}
+
 			long sourceID = session.getLongFromSourceAddress(sourceAddress);
 			long destinationID = session.getLongFromDestinationAddress(destinationAddress);
 			try {
@@ -749,7 +668,7 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 						.getRelatedAssociationRecordsBySourceAndDestinationAddress(sourceID,
 							destinationID);
 				for (DBRecord record : relatedRecords) {
-					VTAssociationDB associationDB = getAssociationForRecord(record);
+					VTAssociationDB associationDB = associationCache.getCachedInstance(record);
 					VTAssociationStatus status = associationDB.getStatus();
 					if (status == ACCEPTED) {
 						return true;
@@ -764,44 +683,75 @@ public class AssociationDatabaseManager implements VTAssociationManager {
 		}
 
 		/**
-		 * This is called by the Swing thread.  We use a task monitor to show progress.  This method
-		 * will load associations without acquiring a lock, with the assumption that while the
-		 * session is being loaded, no other threads will be running that may require the use of
-		 * this class.
+		 * Loads the cache of accepted associations.  Assume locking is handled by the client.
 		 */
-		void initialize() {
-			TaskLauncher.launchModal("Loading Associations",
-				monitor -> doLoadAcceptedAssociations(monitor));
-		}
-
-		/**
-		 * Loads the cache of accepted associations.  This method assumes locking is handled by the
-		 * client.
-		 */
-		private void doLoadAcceptedAssociations(TaskMonitor monitor) {
+		private void loadAcceptedAssociations() {
 			try {
-				monitor.setMessage("Loading accepted associations...");
 				RecordIterator it = associationTableAdapter.getRecords();
 				while (it.hasNext()) {
-					monitor.increment();
+					if (disposed) {
+						return;
+					}
+
 					DBRecord record = it.next();
-					VTAssociationDB associationDB = getAssociationForRecord(record);
+					VTAssociationDB associationDB = associationCache.getCachedInstance(record);
 					VTAssociationStatus status = associationDB.getStatus();
 					if (status == ACCEPTED) {
 						Address sourceAddress = associationDB.getSourceAddress();
 						Address destinationAddress = associationDB.getDestinationAddress();
-						add(sourceAddress, destinationAddress);
+						acceptedSourceAssociations.add(sourceAddress);
+						acceptedDestinationAssociations.add(destinationAddress);
 					}
 				}
-				monitor.setMessage("Finished loading accepted associations");
 				invalid = false;
-			}
-			catch (CancelledException e) {
-				// nothing to do
 			}
 			catch (IOException e) {
 				session.dbError(e);
 			}
 		}
+	}
+
+	private class AssociationFactory implements DbFactory<VTAssociationDB> {
+
+		@Override
+		public VTAssociationDB instantiate(long key) {
+			try {
+				DBRecord record = associationTableAdapter.getRecord(key);
+				return record == null ? null : instantiate(record);
+			}
+			catch (IOException e) {
+				session.dbError(e);
+				return null;
+			}
+		}
+
+		@Override
+		public VTAssociationDB instantiate(DBRecord rec) {
+			return new VTAssociationDB(AssociationDatabaseManager.this, rec);
+		}
+	}
+
+	private class MarkupFactory implements DbFactory<MarkupItemStorageDB> {
+
+		@Override
+		public MarkupItemStorageDB instantiate(long key) {
+			try {
+				DBRecord record = markupItemTableAdapter.getRecord(key);
+				return record == null ? null : instantiate(record);
+			}
+			catch (IOException e) {
+				session.dbError(e);
+				return null;
+			}
+		}
+
+		@Override
+		public MarkupItemStorageDB instantiate(DBRecord rec) {
+			return new MarkupItemStorageDB(rec, AssociationDatabaseManager.this);
+		}
+	}
+
+	VTAssociation getAssociation(long associationKey) {
+		return associationCache.getCachedInstance(associationKey);
 	}
 }

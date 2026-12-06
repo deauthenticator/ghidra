@@ -21,6 +21,7 @@ import java.util.regex.*;
 import ghidra.app.util.NamespaceUtils;
 import ghidra.app.util.SymbolPathParser;
 import ghidra.docking.settings.Settings;
+import ghidra.program.database.data.merge.*;
 import ghidra.program.model.data.*;
 import ghidra.program.model.data.Enum;
 import ghidra.program.model.listing.*;
@@ -62,6 +63,71 @@ public class DataTypeUtilities {
 		cPrimitiveNameMap.put("long double", LongDoubleDataType.dataType);
 	}
 
+	private static Map<String, DataType> cTypedefBuiltInNameRemap = new HashMap<>();
+	static {
+		cTypedefBuiltInNameRemap.put("int8_t", Int8TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__int8_t", Int8TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__int8", Int8TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("int_fast8_t", Int8TDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("uint8_t", UInt8TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__uint8_t", UInt8TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__uint8", UInt8TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("uint_fast8_t", UInt8TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("u_int8_t", UInt8TDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("int16_t", Int16TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__int16_t", Int16TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__int16", Int16TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("int_fast16_t", Int16TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("_G_int16_t", Int16TDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("uint16_t", UInt16TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__uint16_t", UInt16TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__uint16", UInt16TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("uint_fast16_t", UInt16TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("u_int16_t", UInt16TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("_G_uint16_t", UInt16TDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("int32_t", Int32TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__int32_t", Int32TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__int32", Int32TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("int_fast32_t", Int32TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("_G_int32_t", Int32TDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("uint32_t", UInt32TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__uint32_t", UInt32TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__uint32", UInt32TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("uint_fast32_t", UInt32TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("u_int32_t", UInt32TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("_G_uint32_t", UInt32TDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("int64_t", Int64TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__int64_t", Int64TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__int64", Int64TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("int_fast64_t", Int64TDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("uint64_t", UInt64TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__uint64_t", UInt64TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__uint64", UInt64TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("uint_fast64_t", UInt64TDataType.dataType);
+		cTypedefBuiltInNameRemap.put("u_int64_t", UInt64TDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("intptr_t", PointerSizedIntegerDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__intptr_t", PointerSizedIntegerDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("uintptr_t", UnsignedPointerSizedIntegerDataType.dataType);
+		cTypedefBuiltInNameRemap.put("__uintptr_t", UnsignedPointerSizedIntegerDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("wchar_t", WideCharDataType.dataType);
+		cTypedefBuiltInNameRemap.put("wchar", WideCharDataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("char16_t", WideChar16DataType.dataType);
+
+		cTypedefBuiltInNameRemap.put("char32_t", WideChar32DataType.dataType);
+
+	}
+
 	// TODO: Should we drop the handling of "_" use in conflict name.  It's unclear
 	// when/if this was ever used in the generation of a conflict name.
 	// NOTE: It is assumed that all BuiltInDataType types (other then possibly Pointers)
@@ -75,6 +141,95 @@ public class DataTypeUtilities {
 
 	private static final Pattern DATATYPE_POINTER_ARRAY_PATTERN =
 		Pattern.compile("(( \\*\\d*)|(\\[\\d+\\]))+$");
+
+	/**
+	 * Get a BuiltIn {@link TypeDef} replacement, if one exists, for the specified fabricated 
+	 * typedef.  It is important that the supplied typedef has the correct target 
+	 * {@link DataTypeManager} and associated {@link DataOrganization} so that a proper replacement 
+	 * verification may be performed.
+	 * <p>
+	 * This method is intended to be used by parsers prior to resolving or applying a fabricated
+	 * fixed-length typedef to allow a portable implementation to be used in its place.  If one
+	 * exists, this ensures that its size will not change when moving between different architectures.
+	 * 
+	 * @param typedef {@link TypeDef} data type to consider for replacement
+	 * @param enforceSizeMatch if true, size of replacement must match specified typedef
+	 * @return replacement data type or the original typedef if a replacement was not found
+	 * @throws IllegalArgumentException if typedef was not constructed or cloned for a specific
+	 * data type manager.
+	 */
+	public static DataType getTypedefReplacement(TypeDef typedef, boolean enforceSizeMatch) {
+
+		DataTypeManager dtm = typedef.getDataTypeManager();
+		if (dtm == null) {
+			throw new IllegalArgumentException(
+				"typedef does not target a specific data type manager");
+		}
+
+		// Check for direct replacement of typedef with BuiltIn of same name
+		DataType directReplacement = getValidReplacement(typedef, enforceSizeMatch, dtm);
+		if (directReplacement != null && directReplacement.getName().equals(typedef.getName())) {
+			return directReplacement;
+		}
+
+		// Handle as possible typedef to BuiltIn replacement
+		DataType refDt = typedef.getDataType();
+		if (refDt instanceof TypeDef td) {
+			DataType replacementDt = getTypedefReplacement(td, enforceSizeMatch);
+			if (replacementDt != td) {
+				return new TypedefDataType(typedef.getCategoryPath(), typedef.getName(), refDt,
+					dtm);
+			}
+		}
+
+		// Handle as typedef replacement based on remap if directReplacement differs from refDt
+		if (directReplacement != null && !directReplacement.equals(refDt)) {
+			return new TypedefDataType(typedef.getCategoryPath(), typedef.getName(),
+				directReplacement, dtm);
+		}
+
+		return typedef;
+	}
+
+	/**
+	 * Get valid typedef replacement
+	 * @param typedef typedef to be replaced (should not reference another typedef)
+	 * @param enforceSizeMatch if true size of replacement must match specified typedef
+	 * @param dtm data type manager
+	 * @return replacement data type or the null if a replacement was not found
+	 */
+	private static DataType getValidReplacement(TypeDef typedef, boolean enforceSizeMatch,
+			DataTypeManager dtm) {
+
+		DataType replacementDt = cTypedefBuiltInNameRemap.get(typedef.getName());
+		if (replacementDt == null) {
+			return null;
+		}
+
+		if (enforceSizeMatch) {
+			if (replacementDt.hasLanguageDependantLength()) {
+				replacementDt = replacementDt.clone(dtm);
+			}
+			if (typedef.getLength() != replacementDt.getLength()) {
+				return null;
+			}
+		}
+
+		DataType tdDt = typedef.getBaseDataType();
+
+		if (replacementDt instanceof AbstractIntegerDataType intDt) {
+			if (tdDt instanceof AbstractIntegerDataType tdIntDt) {
+				if (intDt.isSigned() == tdIntDt.isSigned()) {
+					return replacementDt = replacementDt.clone(dtm);
+				}
+			}
+		}
+		else if (replacementDt instanceof DataTypeWithCharset) {
+			// Unsure what other constraints should be placed on valid replacement
+			return replacementDt = replacementDt.clone(dtm);
+		}
+		return null;
+	}
 
 	public static Collection<DataType> getContainedDataTypes(DataType rootDataType) {
 		HashMap<String, DataType> dataTypeMap = new HashMap<>();
@@ -191,6 +346,107 @@ public class DataTypeUtilities {
 	}
 
 	/**
+	 * This method throws an exception if the indicated component data type is an ancestor of
+	 * the specified dataType (i.e., the specified component data type has a component or
+	 * sub-component containing the specified dataType).
+	 * 
+	 * @param dataType the data type
+	 * @param componentDataType component data type
+	 * @throws DataTypeDependencyException if ancestry check fails
+	 */
+	public static void checkAncestry(DataType dataType, DataType componentDataType)
+			throws DataTypeDependencyException {
+		if (DataTypeUtilities.isSecondPartOfFirst(componentDataType, dataType)) {
+			throw new DataTypeDependencyException(
+				"Data type " + componentDataType.getDisplayName() + " has " +
+					dataType.getDisplayName() + " within it.");
+		}
+	}
+
+	/**
+	 * Check if the specified replacement data type pair is invalid.
+	 * @param replacedDt existing data type being replaced
+	 * @param replacementDt replacement data type
+	 * @throws IllegalArgumentException if an invalid replaced/replacement data type pair is specified.
+	 */
+	public static void checkValidReplacement(DataType replacedDt, DataType replacementDt)
+			throws IllegalArgumentException {
+
+		DataTypeUtilities.checkValidReplacementDataType(replacedDt);
+		DataTypeUtilities.checkValidReplacementDataType(replacementDt);
+
+		checkForInvalidFunctionDefinitionReplacement(replacedDt, replacementDt);
+	}
+
+	/**
+	 * Validate the replacement data type.  Certain data types are not permitted
+	 * to participate in a replacement including a {@link FactoryDataType}, {@link Dynamic} or
+	 * {@link BitFieldDataType}.
+	 * @param dataType data type to be checked
+	 * @throws IllegalArgumentException if an invalid datatype is specified.
+	 */
+	private static void checkValidReplacementDataType(DataType dataType) {
+		if (dataType instanceof DataTypeDB) {
+			return;
+		}
+		if (dataType instanceof VoidDataType) {
+			throw new IllegalArgumentException("Replacement data type may not be 'void' data type");
+		}
+		if (dataType instanceof DefaultDataType) {
+			throw new IllegalArgumentException(
+				"Replacement data type may not be 'default' undefined data type");
+		}
+		if (dataType instanceof BitFieldDataType) {
+			throw new IllegalArgumentException(
+				"Replacement data type may not be a bitfield: " + dataType.getName());
+		}
+		if (dataType instanceof FactoryDataType) {
+			throw new IllegalArgumentException(
+				"Replacement data type may not be a Factory data type: " + dataType.getName());
+		}
+		if (dataType instanceof Dynamic) {
+			throw new IllegalArgumentException(
+				"Replacement data type may not be a Dynamic data type: " + dataType.getName());
+		}
+	}
+
+	/**
+	 * Determine if the replacement data type pair represents an invalid function definition 
+	 * replacement.
+	 * @param replacedDt replaced data type to be replaced
+	 * @param replacementDt new replacement data type
+	 * @throws IllegalArgumentException if an invalid replaced/replacement data type pair is specified.
+	 */
+	private static void checkForInvalidFunctionDefinitionReplacement(DataType replacedDt,
+			DataType replacementDt) throws IllegalArgumentException {
+
+		DataType replacedBaseDt = replacedDt;
+		if (replacedDt instanceof TypeDef replacedTypedef) {
+			replacedBaseDt = replacedTypedef.getBaseDataType();
+		}
+
+		DataType replacementBaseDt = replacementDt;
+		if (replacementDt instanceof TypeDef replacementTypedef) {
+			replacementBaseDt = replacementTypedef.getBaseDataType();
+		}
+
+		// Impose similarity constraints
+		if (replacedBaseDt instanceof FunctionDefinition) {
+			if (!(replacementBaseDt instanceof FunctionDefinition)) {
+				throw new IllegalArgumentException(
+					"Existing function definition \"" + replacedDt.getName() +
+						"\" may not be replaced with \"" + replacementDt.getName() + "\"");
+			}
+		}
+		else if (replacementBaseDt instanceof FunctionDefinition) {
+			throw new IllegalArgumentException("Existing data type \"" + replacedDt.getName() +
+				"\" may not be replaced with function definition \"" + replacementDt.getName() +
+				"\"");
+		}
+
+	}
+
+	/**
 	 * Returns true if the two dataTypes have the same sourceArchive and the same UniversalID
 	 *
 	 * @param dataType1 first data type
@@ -223,7 +479,7 @@ public class DataTypeUtilities {
 	 *            correspond to the DataTypeDB).
 	 * @param dataType2 second data type
 	 * @return true if types correspond to the same type from a source archive or they are
-	 *         equivelent, otherwise false
+	 *         equivalent, otherwise false
 	 */
 	public static boolean isSameOrEquivalentDataType(DataType dataType1, DataType dataType2) {
 		// if they contain datatypes that have same ids, then they represent the same dataType
@@ -406,9 +662,6 @@ public class DataTypeUtilities {
 			Namespace namespace) {
 		List<String> categoryPathParts = new ArrayList<>();
 		for (Namespace ns : NamespaceUtils.getNamespaceParts(namespace)) {
-			if (ns instanceof Library) {
-				break; // assume the Library is a root and no other categories are above it
-			}
 			categoryPathParts.add(ns.getName());
 		}
 		return categoryPathParts.isEmpty() ? baseCategory
@@ -538,12 +791,12 @@ public class DataTypeUtilities {
 	 * A null is returned if namespace is null or the root/global namespace.
 	 */
 	private static String[] getRelativeCategoryPaths(Namespace namespace) {
-		if (namespace == null || namespace.isGlobal() || namespace.isLibrary()) {
+		if (namespace == null || namespace.isGlobal()) {
 			return null;
 		}
 		String[] paths = new String[2];
 		StringBuilder buf = new StringBuilder();
-		for (String n : namespace.getParentNamespace().getPathList(true)) {
+		for (String n : namespace.getParentNamespace().getPathList()) {
 			buf.append(CategoryPath.DELIMITER_STRING);
 			buf.append(CategoryPath.escapeString(n));
 		}
@@ -714,19 +967,19 @@ public class DataTypeUtilities {
 			return null;
 		}
 
-		if (namespace == null || namespace.isGlobal() || namespace.isLibrary()) {
+		if (namespace == null || namespace.isGlobal()) {
 			return getAssignableDataType(dataTypeManager, rootPath, null, dtName, classConstraint);
 		}
 
 		if (parentNamespacePreferred) {
 			T dt = getAssignableDataType(dataTypeManager, rootPath,
-				namespace.getParentNamespace().getPathList(true), dtName, classConstraint);
+				namespace.getParentNamespace().getPathList(), dtName, classConstraint);
 			if (dt != null) {
 				return dt;
 			}
 		}
 
-		return getAssignableDataType(dataTypeManager, rootPath, namespace.getPathList(true), dtName,
+		return getAssignableDataType(dataTypeManager, rootPath, namespace.getPathList(), dtName,
 			classConstraint);
 	}
 
@@ -1002,5 +1255,58 @@ public class DataTypeUtilities {
 	 */
 	public static boolean equalsIgnoreConflict(String name1, String name2) {
 		return getNameWithoutConflict(name1).equals(getNameWithoutConflict(name2));
+	}
+
+	/**
+	 * Returns true if there is a {@link DataTypeMerger} that can handle the given datatype. Currently, only structures
+	 * unions, and enums are supported.
+	 * @param dataType the dataType to check
+	 * @return true if there is support for merging that dataType
+	 */
+	public static boolean supportsMerge(DataType dataType) {
+		return dataType instanceof Composite || dataType instanceof Enum;
+	}
+
+	/**
+	 * Convenience method for getting the appropriate datatype merger or throwing an exception
+	 * if the two datatypes are not eligible to be merged.
+	 * @param dt1 the first datatype to be merged
+	 * @param dt2 the second datatype to be merged
+	 * @return A merger to be used to merge the two data types.
+	 * @throws DataTypeMergeException if the two datatypes are not the same type or their type
+	 * is not supported for merging
+	 */
+	public static DataTypeMerger<?> getMerger(DataType dt1, DataType dt2)
+			throws DataTypeMergeException {
+
+		if (dt1 instanceof Structure struct1) {
+			if (dt2 instanceof Structure struct2) {
+				return new StructureMerger(struct1, struct2);
+			}
+			error("structure", dt1, dt2);
+		}
+
+		if (dt1 instanceof Union union1) {
+			if (dt2 instanceof Union union2) {
+				return new UnionMerger(union1, union2);
+			}
+			error("union", dt1, dt2);
+		}
+
+		if (dt1 instanceof Enum enum1) {
+			if (dt2 instanceof Enum enum2) {
+				return new EnumMerger(enum1, enum2);
+			}
+			error("enum", dt1, dt2);
+		}
+
+		throw new DataTypeMergeException("Merge target must be one of structure, union, or enum.");
+	}
+
+	private static void error(String typeName, DataType mergeToDt, DataType selectedDt)
+			throws DataTypeMergeException {
+		String msg = "Can't merge non-%s '%s' datatype into structure '%s' ".formatted(typeName,
+			selectedDt.getName(), mergeToDt.getName());
+		throw new DataTypeMergeException(msg);
 	}
 }

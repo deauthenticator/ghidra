@@ -17,8 +17,7 @@ package ghidra.pcode.emu.jit.gen.op;
 
 import static ghidra.pcode.emu.jit.gen.GenConsts.*;
 
-import java.lang.reflect.Method;
-import java.lang.reflect.Parameter;
+import java.lang.reflect.*;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -44,6 +43,7 @@ import ghidra.pcode.emu.jit.gen.var.VarGen.BlockTransition;
 import ghidra.pcode.emu.jit.op.JitCallOtherDefOp;
 import ghidra.pcode.emu.jit.op.JitCallOtherOpIf;
 import ghidra.pcode.emu.jit.var.JitVal;
+import ghidra.pcode.exec.AnnotatedPcodeUseropLibrary.OpInput;
 import ghidra.pcode.exec.AnnotatedPcodeUseropLibrary.OpOutput;
 import ghidra.pcode.exec.PcodeUseropLibrary;
 import ghidra.pcode.exec.PcodeUseropLibrary.PcodeUseropDefinition;
@@ -102,8 +102,8 @@ public enum CallOtherOpGen implements OpGen<JitCallOtherOpIf> {
 	 * @return the result of emitting the userop's bytecode
 	 */
 	public static <THIS extends JitCompiledPassage> OpResult genRunRetirementStrategy(
-			Emitter<Bot> em, Local<TRef<THIS>> localThis, JitCodeGenerator<THIS> gen,
-			PcodeOp op, JitBlock block, PcodeUseropDefinition<?> userop) {
+			Emitter<Bot> em, Local<TRef<THIS>> localThis, JitCodeGenerator<THIS> gen, PcodeOp op,
+			JitBlock block, PcodeUseropDefinition<?> userop) {
 		/**
 		 * This is about the simplest (laziest) approach we could take, but it should suffice when
 		 * we cannot invoke directly. We immediately retire all variables, then invoke the userop as
@@ -114,8 +114,7 @@ public enum CallOtherOpGen implements OpGen<JitCallOtherOpIf> {
 		 * NOTE: The output variable should be "alive", so we need not store it into a local. It'll
 		 * be made alive in the return block transition.
 		 */
-		@SuppressWarnings({ "rawtypes", "unchecked" })
-		FieldForUserop useropField = gen.requestFieldForUserop((PcodeUseropDefinition) userop);
+		FieldForUserop useropField = gen.requestFieldForUserop(userop);
 		FieldForPcodeOp opField = gen.requestStaticFieldForOp(op);
 
 		BlockTransition<THIS> transition =
@@ -163,6 +162,12 @@ public enum CallOtherOpGen implements OpGen<JitCallOtherOpIf> {
 		};
 	}
 
+	static <E> List<E> tail(List<E> list) {
+		return list.subList(1, list.size());
+	}
+
+	record PlacedParam<N>(Emitter<N> em, List<JitVal> args, List<Parameter> params) {}
+
 	/**
 	 * Emit code to implement the Direct strategy (see the class documentation)
 	 * 
@@ -178,16 +183,15 @@ public enum CallOtherOpGen implements OpGen<JitCallOtherOpIf> {
 	public static <THIS extends JitCompiledPassage, LIB extends PcodeUseropLibrary<?>> OpResult
 			genRunDirectStrategy(Emitter<Bot> em, Local<TRef<THIS>> localThis,
 					JitCodeGenerator<THIS> gen, JitCallOtherOpIf op, JitBlock block, Scope scope) {
-		@SuppressWarnings({ "rawtypes", "unchecked" })
-		FieldForUserop useropField = gen.requestFieldForUserop((PcodeUseropDefinition) op.userop());
+		PcodeUseropDefinition<?> userop = op.userop();
+		FieldForUserop useropField = gen.requestFieldForUserop(userop);
 
-		// Set<Varnode> live = gen.vsm.getLiveVars(block);
 		/**
 		 * NOTE: It doesn't matter if there are live variables. We still have to "retire" the
 		 * program counter and contextreg if the userop throws an exception.
 		 */
 
-		Method method = op.userop().getJavaMethod();
+		Method method = userop.getJavaMethod();
 
 		Parameter[] parameters = method.getParameters();
 		Parameter outputParameter = findOutputParameter(parameters, method);
@@ -227,24 +231,53 @@ public enum CallOtherOpGen implements OpGen<JitCallOtherOpIf> {
 		var rec = new Object() {
 			<N extends Next> Emitter<? extends Ent<N, ?>> doReadArg(Emitter<N> em, JitVal arg,
 					Parameter param) {
+				OpInput annotation = param.getAnnotation(OpInput.class);
 				if (param.getType() == boolean.class) {
 					return gen.genReadToBool(em, localThis, arg);
 				}
 				if (param.getType() == int[].class) {
 					MpIntJitType t = MpIntJitType.forSize(arg.size());
-					// TODO: Annotation/attribute to specify slack?
-					return gen.genReadToArray(em, localThis, arg, t, Ext.ZERO, scope, 0);
+					int slack = annotation == null ? OpInput.DEFAULT_SLACK : annotation.slack();
+					return gen.genReadToArray(em, localThis, arg, t, Ext.ZERO, scope, slack);
 				}
+				boolean signed = annotation == null ? OpInput.DEFAULT_SIGNED : annotation.signed();
+				Ext ext = Ext.forSigned(signed);
 				return switch (JitType.forJavaType(param.getType())) {
-					case IntJitType t -> gen.genReadToStack(em, localThis, arg, t, Ext.ZERO);
-					case LongJitType t -> gen.genReadToStack(em, localThis, arg, t, Ext.ZERO);
-					case FloatJitType t -> gen.genReadToStack(em, localThis, arg, t, Ext.ZERO);
-					case DoubleJitType t -> gen.genReadToStack(em, localThis, arg, t, Ext.ZERO);
+					case IntJitType t -> gen.genReadToStack(em, localThis, arg, t, ext);
+					case LongJitType t -> gen.genReadToStack(em, localThis, arg, t, ext);
+					case FloatJitType t -> gen.genReadToStack(em, localThis, arg, t, ext);
+					case DoubleJitType t -> gen.genReadToStack(em, localThis, arg, t, ext);
 					default -> throw new AssertionError();
 				};
 			}
 
-			<N extends Next> ObjInv<?, LIB, N, ?> doInv(Emitter<N> em, List<JitVal> args,
+			<N extends Next> PlacedParam<? extends Ent<N, ?>> placeNextParam(Emitter<N> em,
+					List<JitVal> args, List<Parameter> params) {
+				Parameter param = params.getFirst();
+				if (param == outputParameter) {
+					var emNext = em.emit(Op::aload, localOut);
+					return new PlacedParam<>(emNext, args, tail(params));
+				}
+				JitVal arg = args.getFirst();
+				var emNext = doReadArg(em, arg, param);
+				return new PlacedParam<>(emNext, tail(args), tail(params));
+			}
+
+			<N extends Next> Inv<?, N, Bot> doInvVirtual(Emitter<N> em, List<JitVal> args,
+					List<Parameter> params) {
+				var emLib = em
+						.emit(useropField::genLoad, localThis, gen)
+						.emit(Op::invokeinterface, T_PCODE_USEROP_DEFINITION, "getDefiningLibrary",
+							MDESC_PCODE_USEROP_DEFINITION__GET_DEFINING_LIBRARY)
+						.step(Inv::takeObjRef)
+						.step(Inv::ret)
+						.emit(Op::checkcast, libType);
+				var inv = doInvVirtualRec(emLib, args, params)
+						.step(Inv::takeQObjRef);
+				return inv;
+			}
+
+			<N extends Next> ObjInv<?, LIB, N, ?> doInvVirtualRec(Emitter<N> em, List<JitVal> args,
 					List<Parameter> params) {
 				if (params.isEmpty()) {
 					/**
@@ -254,58 +287,58 @@ public enum CallOtherOpGen implements OpGen<JitCallOtherOpIf> {
 					return Op.invokevirtual(em, libType, method.getName(), MthDesc.reflect(method),
 						false);
 				}
-				Parameter param = params.getFirst();
-				if (param == outputParameter) {
-					var emOut = em.emit(Op::aload, localOut);
-					var inv = doInv(emOut, args, params.subList(1, params.size()));
-					return Inv.takeQArg(inv);
-				}
-				JitVal arg = args.getFirst();
-				// TODO: Annotation/attribute to describe signedness?
-				// TODO: Or a way to receive the byte size
-				var emRead = doReadArg(em, arg, param);
-				var inv =
-					doInv(emRead, args.subList(1, args.size()), params.subList(1, params.size()));
+				PlacedParam<? extends Ent<N, ?>> next = placeNextParam(em, args, params);
+				ObjInv<?, LIB, ? extends Ent<N, ?>, ?> inv =
+					doInvVirtualRec(next.em, next.args, next.params);
 				return Inv.takeQArg(inv);
+			}
+
+			<N extends Next> Inv<?, N, ?> doInvStaticRec(Emitter<N> em, List<JitVal> args,
+					List<Parameter> params) {
+				if (params.isEmpty()) {
+					return Op.invokestatic(em, libType, method.getName(), MthDesc.reflect(method),
+						false);
+				}
+				PlacedParam<? extends Ent<N, ?>> next = placeNextParam(em, args, params);
+				Inv<?, ? extends Ent<N, ?>, ?> inv =
+					doInvStaticRec(next.em, next.args, next.params);
+				return Inv.takeQArg(inv);
+			}
+
+			<N extends Next> Inv<?, N, ?> doInvStatic(Emitter<N> em, List<JitVal> args,
+					List<Parameter> params) {
+				return doInvStaticRec(em, args, params);
 			}
 		};
 
-		var tryCatchBlock = Misc.tryCatch(em, Lbl.create(),
-			gen.requestExceptionHandler((DecodedPcodeOp) op.op(), block).lbl(),
+		var tryCatchBlock = Misc.tryCatch(em, Lbl.create(em),
+			gen.requestExceptionHandler((DecodedPcodeOp) op.op(), block, em).lbl(),
 			GenConsts.T_THROWABLE);
 		em = tryCatchBlock.em();
 
-		var emLib = em
-				.emit(useropField::genLoad, localThis, gen)
-				.emit(Op::invokeinterface, T_PCODE_USEROP_DEFINITION, "getDefiningLibrary",
-					MDESC_PCODE_USEROP_DEFINITION__GET_DEFINING_LIBRARY)
-				.step(Inv::takeObjRef)
-				.step(Inv::ret)
-				.emit(Op::checkcast, libType);
-		var inv = rec
-				.doInv(emLib, op.args(), Arrays.asList(parameters))
-				.step(Inv::takeQObjRef);
+		var inv = Modifier.isStatic(method.getModifiers())
+				? rec.doInvStatic(em, op.args(), Arrays.asList(parameters))
+				: rec.doInvVirtual(em, op.args(), Arrays.asList(parameters));
 
 		if (outputParameter != null) {
 			if (outMpType != null && op instanceof JitCallOtherDefOp defOp) {
 				em = inv
 						.step(Inv::retQVoid)
 						.emit(Op::aload, localOut)
-						.emit(gen::genWriteFromArray, localThis, defOp.out(), outMpType, Ext.ZERO,
-							scope);
+						.emit(gen::genWriteFromArray, localThis, defOp.out(), outMpType,
+							Ext.forSigned(userop.isOutSigned()), scope);
 			}
 			// Else there's either no @OpOutput or the output operand is absent
 		}
-		else if (op instanceof JitCallOtherDefOp defOp) {
-			// TODO: Can annotation specify signedness of return value?
+		else if (op instanceof JitCallOtherDefOp defOp && gen.getOpUseModel().isUsed(defOp.out())) {
 			var write = new Object() {
 				public <T extends BPrim<?>, JT extends SimpleJitType<T, JT>> Emitter<Bot> doWrite(
-						Inv<?, Bot, Bot> inv, Class<?> returnType) {
+						Inv<?, Bot, ?> inv, Class<?> returnType) {
 					JT type = SimpleJitType.forJavaType(returnType);
 					return inv
 							.step(Inv::retQ, type.bType())
-							.emit(gen::genWriteFromStack, localThis, defOp.out(), type, Ext.ZERO,
-								scope);
+							.emit(gen::genWriteFromStack, localThis, defOp.out(), type,
+								Ext.forSigned(userop.isOutSigned()), scope);
 				}
 			};
 			em = inv.step(write::doWrite, method.getReturnType());

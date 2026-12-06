@@ -16,7 +16,6 @@
 package ghidra.framework.main.datatree;
 
 import java.io.IOException;
-import java.net.MalformedURLException;
 import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.*;
@@ -59,7 +58,7 @@ public class DomainFileNode extends DataTreeNode {
 	private volatile String toolTipText;
 	private AtomicInteger refreshCount = new AtomicInteger();
 
-	private DomainFileFilter filter; // relavent when expand folder-link which is a file
+	private DomainFileFilter filter; // relevant when expand folder-link which is a file
 
 	private static final SimpleDateFormat formatter = new SimpleDateFormat("yyyy MMM dd hh:mm aaa");
 
@@ -113,6 +112,11 @@ public class DomainFileNode extends DataTreeNode {
 	 */
 	public boolean isFolderLink() {
 		return isFolderLink;
+	}
+
+	@Override
+	protected NodeType getNodeType() {
+		return isFolderLink ? NodeType.FOLDER_LINK : NodeType.FILE;
 	}
 
 	/**
@@ -324,8 +328,8 @@ public class DomainFileNode extends DataTreeNode {
 
 		if (GhidraURL.isGhidraURL(linkPath)) {
 			try {
-				URL url = new URL(linkPath);
-				if (GhidraURL.isLocalGhidraURL(linkPath)) {
+				URL url = GhidraURL.toURL(linkPath);
+				if (GhidraURL.isLocalURL(linkPath)) {
 					ProjectLocator loc = GhidraURL.getProjectStorageLocator(url);
 					if (loc != null) {
 						String projectPath = GhidraURL.getProjectPathname(url);
@@ -341,7 +345,7 @@ public class DomainFileNode extends DataTreeNode {
 					}
 				}
 			}
-			catch (MalformedURLException e) {
+			catch (IllegalArgumentException e) {
 				// ignore - use original linkPath
 			}
 		}
@@ -404,7 +408,7 @@ public class DomainFileNode extends DataTreeNode {
 
 	@Override
 	public int compareTo(GTreeNode node) {
-		return DATA_NODE_SORT_COMPARATOR.compare(this, node);
+		return DATA_NODE_COMPARATOR.compare(this, node);
 	}
 
 	@Override

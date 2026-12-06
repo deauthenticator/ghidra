@@ -56,6 +56,7 @@ import ghidra.trace.model.Lifespan;
 import ghidra.trace.model.Trace;
 import ghidra.trace.model.guest.TracePlatform;
 import ghidra.trace.model.memory.*;
+import ghidra.trace.model.memory.TraceMemoryOperations.StatePredicate;
 import ghidra.trace.model.target.*;
 import ghidra.trace.model.target.TraceObject.ConflictResolution;
 import ghidra.trace.model.target.path.*;
@@ -63,17 +64,18 @@ import ghidra.trace.model.target.schema.TraceObjectSchema.SchemaName;
 import ghidra.trace.model.target.schema.XmlSchemaContext;
 import ghidra.trace.model.time.TraceSnapshot;
 import ghidra.trace.model.time.schedule.TraceSchedule;
-import ghidra.trace.model.time.schedule.TraceSchedule.TimeRadix;
 import ghidra.util.*;
 import ghidra.util.exception.CancelledException;
 import ghidra.util.exception.DuplicateFileException;
 
 public class TraceRmiHandler extends AbstractTraceRmiConnection {
 	/**
-	 * NOTE: This can't just be Application.getApplicationVersion(), because the Python client only
-	 * specifies up to the minor, not patch, release.
+	 * NOTE: This can't just be {@link Application#getApplicationVersion()}, because the Python
+	 * client only specifies up to the minor, not patch, release.
 	 */
-	public static final String VERSION = "12.0";
+	public static final String VERSION = "12.3";
+
+	public static final int MAX_MSG_LENGTH = 1 << 16; // 64K should be plenty and not cause OOM
 
 	protected static class VersionMismatchError extends TraceRmiError {
 		public VersionMismatchError(String remote) {
@@ -416,7 +418,11 @@ public class TraceRmiHandler extends AbstractTraceRmiConnection {
 	protected static void sendDelimited(OutputStream out, RootMessage msg, long dbgSeq)
 			throws IOException {
 		ByteBuffer buf = ByteBuffer.allocate(Integer.BYTES);
-		buf.putInt(msg.getSerializedSize());
+		int len = msg.getSerializedSize();
+		if (len > MAX_MSG_LENGTH) {
+			throw new TraceRmiError("Cannot send TraceRmi message with excessive length");
+		}
+		buf.putInt(len);
 		out.write(buf.array());
 		msg.writeTo(out);
 		out.flush();
@@ -441,6 +447,10 @@ public class TraceRmiHandler extends AbstractTraceRmiConnection {
 			return null;
 		}
 		int len = ByteBuffer.wrap(lenBuf).getInt();
+		if (len > MAX_MSG_LENGTH) {
+			throw new TraceRmiError(
+				"Cannot receive TraceRmi message with excessive message length");
+		}
 		byte[] datBuf = recvAll(in, len);
 		if (datBuf == null) {
 			return null;
@@ -504,10 +514,10 @@ public class TraceRmiHandler extends AbstractTraceRmiConnection {
 
 	protected void negotiate() {
 		RootMessage req = receive();
-		RootMessage rep = dispatchNegotiate.handle(req);
 		if (req == null) {
 			throw new TraceRmiError("Could not receive negotiation request");
 		}
+		RootMessage rep = dispatchNegotiate.handle(req);
 		if (!send(rep)) {
 			throw new TraceRmiError("Could not respond during negotiation");
 		}
@@ -926,11 +936,10 @@ public class TraceRmiHandler extends AbstractTraceRmiConnection {
 		TraceMemoryManager memoryManager = open.trace.getMemoryManager();
 		AddressSetView readOnly =
 			memoryManager.getRegionsAddressSetWith(snap, r -> !r.isWrite(snap));
-		AddressSetView everKnown = memoryManager.getAddressesWithState(Lifespan.since(snap),
-			s -> s == TraceMemoryState.KNOWN);
+		AddressSetView everKnown =
+			memoryManager.getAddressesWithState(Lifespan.since(snap), StatePredicate.IS_KNOWN);
 		AddressSetView roEverKnown = new IntersectionAddressSetView(readOnly, everKnown);
-		AddressSetView known =
-			memoryManager.getAddressesWithState(snap, s -> s == TraceMemoryState.KNOWN);
+		AddressSetView known = memoryManager.getAddressesWithState(snap, StatePredicate.IS_KNOWN);
 		AddressSetView disassemblable = new AddressSet(new UnionAddressSetView(known, roEverKnown));
 
 		Address start = open.toAddress(req.getStart(), true);
@@ -1177,7 +1186,7 @@ public class TraceRmiHandler extends AbstractTraceRmiConnection {
 			case TIME_NOT_SET -> throw new TraceRmiError("snap or time required");
 			case SNAP -> open.createSnapshot(req.getSnap().getSnap());
 			case SCHEDULE -> open.createSnapshot(
-				TraceSchedule.parse(req.getSchedule().getSchedule(), TimeRadix.DEC));
+				TraceSchedule.parse(req.getSchedule().getSchedule(), Radix.DEC));
 		};
 		snapshot.setDescription(req.getDescription());
 		if (!"".equals(req.getDatetime())) {

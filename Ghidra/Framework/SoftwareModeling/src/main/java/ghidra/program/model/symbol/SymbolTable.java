@@ -65,7 +65,7 @@ public interface SymbolTable {
 	 * @param name the name of the symbol
 	 * @param source the source of this symbol.  In general, a source of {@link SourceType#DEFAULT} 
 	 *             should never be specified using this method.
-	 * @return new labe or function symbol
+	 * @return new label or function symbol
 	 * @throws InvalidInputException if name contains white space, is zero length, or is null for
 	 *             non-default source
 	 * @throws IllegalArgumentException if {@link SourceType#DEFAULT} is improperly specified, or 
@@ -306,7 +306,8 @@ public interface SymbolTable {
 	 * requirement within their parent namespace.
 	 * 
 	 * @param name the name of the namespace to be retrieved
-	 * @param namespace the parent namespace of the namespace to be retrieved
+	 * @param namespace the parent namespace of the namespace to be retrieved; null for the global
+	 *        namespace
 	 * @return the namespace with the given name in the given parent namespace
 	 * @throws IllegalArgumentException if the given parent namespace is from a different program
 	 *         than that of this symbol table
@@ -354,7 +355,8 @@ public interface SymbolTable {
 
 	/**
 	 * Get all the symbols at the given address.  This method will include a dynamic memory symbol
-	 * if one exists at the specified address.
+	 * if one exists at the specified address. This method will place the primary symbol at the 
+	 * first index of the array.
 	 * <p>
 	 * For a memory address the primary symbol will be returned at array index 0. <b>WARNING!</b>
 	 * Use of this method with non-memory addresses is discouraged.  Example: Variable
@@ -413,6 +415,13 @@ public interface SymbolTable {
 	public SymbolIterator getSymbols(Namespace namespace);
 
 	/**
+	 * Return an iterator over all symbols in the given library. 
+	 * @param library the library to get symbols for
+	 * @return an iterator over all symbols in the given library
+	 */
+	public SymbolIterator getSymbols(Library library);
+
+	/**
 	 * Get an iterator over all the symbols in the given namespace
 	 * <p>
 	 * <b>NOTE:</b> The resulting iterator will not return default thunks (i.e., thunk function
@@ -462,7 +471,7 @@ public interface SymbolTable {
 	/**
 	 * Get all the symbols of the given type within the given address set.
 	 * <p>
-	 * <b>NOTE:</b> All external symbols will be omiitted unless the full 
+	 * <b>NOTE:</b> All external symbols will be omitted unless the full 
 	 * {@link AddressSpace#EXTERNAL_SPACE} range is included within the specified address set
 	 * or a null addressSet is specified.  All global dynamic label symbols will be omitted.
 	 * 
@@ -513,8 +522,14 @@ public interface SymbolTable {
 
 	/**
 	 * Get the external symbol with the given name.  The first occurrence of the named symbol found
-	 * within any external namespace will be returned.  If all matching symbols need to be
+	 * within any library or namespace will be returned.  If all matching symbols need to be
 	 * considered the {@link #getExternalSymbols(String)} should be used.
+	 * <p>
+	 * NOTE: This does not consider the original import name for a demangled external
+	 * symbol which must be searched for separately (see {@link #getExternalSymbolByOriginalImportName(Library, String)}).
+	 * <p>
+	 * NOTE: Use {@link ExternalManager} API for my flexible external location searching
+	 * (see {@link Program#getExternalManager()}).
 	 * 
 	 * @param name the name of the symbol
 	 * @return the symbol, or null if no external symbol has that name
@@ -522,12 +537,28 @@ public interface SymbolTable {
 	public Symbol getExternalSymbol(String name);
 
 	/**
-	 * Get all the external symbols with the given name
+	 * Get all the external symbols with the given name within any library or namespace.
+	 * <p>
+	 * NOTE: This does not consider the original import name for a demangled external
+	 * symbol which must be searched for separately (see {@link #getExternalSymbolByOriginalImportName(Library, String)}).
+	 * <p>
+	 * NOTE: Use {@link ExternalManager} API for my flexible external location searching
+	 * (see {@link Program#getExternalManager()}).
 	 * 
 	 * @param name the name of symbols
 	 * @return an iterator over the symbols
 	 */
 	public SymbolIterator getExternalSymbols(String name);
+
+	/**
+	 * Get all external symbols whose original import name matches the specified extLabel with an
+	 * optional constraint on a matching Library.
+	 * 
+	 * @param library optional Library constraint (may be null to ignore).
+	 * @param extLabel external original import name
+	 * @return external symbol iterator
+	 */
+	public SymbolIterator getExternalSymbolByOriginalImportName(Library library, String extLabel);
 
 	/**
 	 * Get all defined external symbols in no particular order

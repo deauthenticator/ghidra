@@ -15,6 +15,7 @@
 ##
 import sys
 import contextlib
+from jpype import JProxy
 from typing import Union, TYPE_CHECKING, Tuple, List, Callable, Generator, Any, Optional
 
 from pyghidra.converters import *  # pylint: disable=wildcard-import, unused-wildcard-import
@@ -121,7 +122,7 @@ def consume_program(
         object was provided, the same consumer object is returned. Otherwise, a new consumer object
         is created and returned.
     :raises FileNotFoundError: If the path does not exist in the project.
-    :raises TypeError: If the path in the project exists but is not a Program.
+    :raises pyghidra.ProgramTypeError: If the path in the project exists but is not a Program.
     """
     from ghidra.program.model.listing import Program
     from java.lang import Object # type:ignore @UnresolvedImport
@@ -135,7 +136,7 @@ def consume_program(
     program_cls = Program.class_
     if not program_cls.isAssignableFrom(dobj.getClass()):
         dobj.release(consumer)
-        raise TypeError(f'"{path}" exists but is not a Program')
+        raise ProgramTypeError(f'"{path}" exists but is not a Program')
     return dobj, consumer
 
 @contextlib.contextmanager
@@ -151,7 +152,7 @@ def program_context(
     :param path: The project path of the program (should start with "/").
     :return: The Ghidra program.
     :raises FileNotFoundError: If the path does not exist in the project.
-    :raises TypeError: If the path in the project exists but is not a Program.
+    :raises pyghidra.ProgramTypeError: If the path in the project exists but is not a Program.
     """
     program, consumer = consume_program(project, path)    
     try:
@@ -186,12 +187,19 @@ def analyze(
             def get_log(manager, _is_cancelled):
                 nonlocal mgr_log
                 mgr_log += manager.getMessageLog().toString()
-            mgr.addListener(get_log)
-            mgr.startAnalysis(monitor, True); # yields to analysis
-            if not monitor.isCancelled():
-                monitor.cancel()
-            GhidraProgramUtilities.markProgramAnalyzed(program)
-            return mgr_log
+            listener = JProxy(
+                "ghidra.app.plugin.core.analysis.AutoAnalysisManagerListener",
+                dict={"analysisEnded": get_log}
+            )
+            mgr.addListener(listener)
+            try:
+                mgr.startAnalysis(monitor, True); # yields to analysis
+                if not monitor.isCancelled():
+                    GhidraProgramUtilities.markProgramAnalyzed(program)
+                    monitor.cancel()
+                return mgr_log
+            finally:
+                mgr.removeListener(listener)
         finally:
             GhidraScriptUtil.releaseBundleHostReference()
     
@@ -270,6 +278,7 @@ def transaction(
         yield transaction_id
     except:
         success = False
+        raise
     finally:
         program.endTransaction(transaction_id, success)
 
@@ -280,6 +289,8 @@ def analysis_properties(program: "Program") -> "Options":
     :return: the Ghidra "Program.ANALYSIS_PROPERTIES" options.
     """
     from ghidra.program.model.listing import Program
+    from ghidra.app.plugin.core.analysis import AutoAnalysisManager
+    AutoAnalysisManager.getAnalysisManager(program).initializeOptions()
     return program.getOptions(Program.ANALYSIS_PROPERTIES)
 
 def program_info(program: "Program") -> "Options":
@@ -302,17 +313,20 @@ def program_loader() -> "ProgramLoader.Builder":
 
 def task_monitor(
         timeout: Optional[int] = None
-    ) -> "PyGhidraTaskMonitor":
+    ) -> "TaskMonitor":
     """
-    Convenience function to get a "PyGhidraTaskMonitor" object.
+    Convenience function to get a "TaskMonitor" object.
 
     :param timeout: An optional number of seconds to wait before canceling the monitor.
-    :return: A "PyGhidraTaskMonitor"  object.
+    :return: A "TaskMonitor" object.
     """
+    from ghidra.util.task import TaskMonitor
     from ghidra.pyghidra import PyGhidraTaskMonitor
     from jpype.types import JInt
-    t = None if timeout is None else JInt(timeout)
-    return PyGhidraTaskMonitor(t, None)
+    if timeout is None:
+        return TaskMonitor.DUMMY
+    else:
+        return PyGhidraTaskMonitor(JInt(timeout), None)
 
 def walk_project(
         project: "Project",
@@ -346,7 +360,8 @@ def walk_programs(
     ):
     """
     Walks the the given Ghidra project, calling the provided function when each program is 
-    encountered. Non-programs in the project are skipped.
+    encountered. Non-programs in the project are skipped. Exceptions raised by the callback or
+    program filter are propagated.
 
     :param project: The Ghidra project to walk.
     :param callback: The callback to process each program.
@@ -355,11 +370,16 @@ def walk_programs(
     :raises FileNotFoundError: If the starting folder is not found in the project.
     """
     def process(file: "DomainFile"):
-        try:
-            with program_context(project, file.getPathname()) as program:
-                if program_filter(file, program):
-                    callback(file, program)
-        except TypeError:
-            pass # skip over non-programs
-    
+        with contextlib.ExitStack() as stack:
+            try:
+                program = stack.enter_context(program_context(project, file.getPathname()))
+            except ProgramTypeError:
+                return # skip over non-programs
+            if program_filter(file, program):
+                callback(file, program)
+
     walk_project(project, process, start=start)
+    
+class ProgramTypeError(TypeError):
+    """Custom exception for when a Program was expected but not received."""
+    pass

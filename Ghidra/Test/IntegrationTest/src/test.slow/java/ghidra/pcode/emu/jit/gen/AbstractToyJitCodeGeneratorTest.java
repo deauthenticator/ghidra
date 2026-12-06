@@ -18,13 +18,12 @@ package ghidra.pcode.emu.jit.gen;
 import static ghidra.lifecycle.Unfinished.TODO;
 import static org.junit.Assert.*;
 
+import java.lang.classfile.instruction.InvokeInstruction;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 
 import org.junit.Ignore;
 import org.junit.Test;
-import org.objectweb.asm.tree.MethodInsnNode;
 
 import ghidra.pcode.emu.jit.gen.JitCodeGenerator.PcodeOpKey;
 import ghidra.pcode.exec.InterruptPcodeExecutionException;
@@ -194,7 +193,7 @@ public abstract class AbstractToyJitCodeGeneratorTest extends AbstractJitCodeGen
 	}
 
 	@Test
-	public void testReadMemMappedRegBE() throws Exception {
+	public void testReadMemMappedReg() throws Exception {
 		Translation tr = translateSleigh(getLanguageID(), """
 				* 0:8 = 0x%x:8;
 				temp:8 = mmr0;
@@ -366,7 +365,7 @@ public abstract class AbstractToyJitCodeGeneratorTest extends AbstractJitCodeGen
 	}
 
 	@Test
-	public void testMpIntOffcutLoadBE() throws Exception {
+	public void testMpIntOffcutLoad() throws Exception {
 		runEquivalenceTest(translateSleigh(getLanguageID(), """
 				local temp:16;
 				temp[0,64] = r1;
@@ -384,7 +383,7 @@ public abstract class AbstractToyJitCodeGeneratorTest extends AbstractJitCodeGen
 	}
 
 	@Test
-	public void testLongOffcutLoadBE() throws Exception {
+	public void testLongOffcutLoad() throws Exception {
 		runEquivalenceTest(translateSleigh(getLanguageID(), """
 				local temp:16;
 				temp[0,64] = r1;
@@ -498,6 +497,17 @@ public abstract class AbstractToyJitCodeGeneratorTest extends AbstractJitCodeGen
 	}
 
 	@Test
+	public void testCallOtherFuncJavaDefStatic() throws Exception {
+		Translation tr = translateSleigh(getLanguageID(), """
+				r0 = func_st_userop(6:8, 2:8);
+				""");
+		assertFalse(tr.library().gotFuncUseropCall);
+		tr.runFallthrough();
+		assertFalse(tr.library().gotFuncUseropCall);
+		assertEquals(20, tr.getLongRegVal("r0"));
+	}
+
+	@Test
 	public void testCallOtherFuncJavaDefMpInt() throws Exception {
 		Translation tr = translateSleigh(getLanguageID(), """
 				temp1:9 = zext(6:8);
@@ -522,6 +532,20 @@ public abstract class AbstractToyJitCodeGeneratorTest extends AbstractJitCodeGen
 		tr.runFallthrough();
 		assertTrue(tr.library().gotFuncUseropCall);
 		assertEquals(0, tr.getLongRegVal("r0"));
+	}
+
+	@Test
+	public void testCallOtherFuncJavaDefStaticMpInt() throws Exception {
+		Translation tr = translateSleigh(getLanguageID(), """
+				temp1:9 = zext(6:8);
+				temp2:9 = zext(2:8);
+				temp0:9 = func_st_mpUserop(temp1, temp2);
+				r0 = temp0(0);
+				""");
+		assertFalse(tr.library().gotFuncUseropCall);
+		tr.runFallthrough();
+		assertFalse(tr.library().gotFuncUseropCall);
+		assertEquals(0x0606060602020202L, tr.getLongRegVal("r0"));
 	}
 
 	/**
@@ -1961,12 +1985,13 @@ public abstract class AbstractToyJitCodeGeneratorTest extends AbstractJitCodeGen
 						ev("r9", "4")))));
 	}
 
-	protected void runTestIntAddMpIntOpGen(Endian endian) throws Exception {
+	@Test
+	public void testIntAddMpIntOpGen() throws Exception {
 		/**
 		 * NOTE: We copy temp1 and temp2 back into r1 and r2 and assert their values, to ensure the
 		 * input operands remain unmodified.
 		 */
-		runEquivalenceTest(translateSleigh(endian.isBigEndian() ? getLanguageID() : ID_TOYLE64, """
+		runEquivalenceTest(translateSleigh(getLanguageID(), """
 				temp1:9 = zext(r1);
 				temp2:9 = zext(r2);
 				temp0:9 = temp1 + temp2;
@@ -1986,17 +2011,14 @@ public abstract class AbstractToyJitCodeGeneratorTest extends AbstractJitCodeGen
 					List.of(
 						ev("r0", "0x087654323456789a"),
 						ev("r1", "0x8111111122222222"),
-						ev("r2", "0x8765432112345678")))));
-	}
-
-	@Test
-	public void testIntAddMpIntOpGenBE() throws Exception {
-		runTestIntAddMpIntOpGen(Endian.BIG);
-	}
-
-	@Test
-	public void testIntAddMpIntOpGenLE() throws Exception {
-		runTestIntAddMpIntOpGen(Endian.LITTLE);
+						ev("r2", "0x8765432112345678"))),
+				new Case("negLeg", """
+						r1 = 0x5555555588888888; r2 = 0x4444444499999999;
+						""",
+					List.of(
+						ev("r0", "0x9999999a22222221"),
+						ev("r1", "0x5555555588888888"),
+						ev("r2", "0x4444444499999999")))));
 	}
 
 	@Test
@@ -2036,7 +2058,14 @@ public abstract class AbstractToyJitCodeGeneratorTest extends AbstractJitCodeGen
 						""",
 					List.of(
 						ev("r0", "0xf9abcdf00fedcbaa"),
-						ev("r3", "0xfff9abcdf00fedcb")))));
+						ev("r3", "0xfff9abcdf00fedcb"))),
+				new Case("negLeg", """
+						r1 = 0x5555555588888888; r2 = 0x4444444499999999;
+						""",
+					List.of(
+						ev("r0", "0x11111110eeeeeeef"),
+						ev("r1", "0x5555555588888888"),
+						ev("r2", "0x4444444499999999")))));
 	}
 
 	@Test
@@ -3639,6 +3668,49 @@ public abstract class AbstractToyJitCodeGeneratorTest extends AbstractJitCodeGen
 	}
 
 	@Test
+	public void testEmuInjectionAtEntry() throws Exception {
+		Translation tr = translateLang(getLanguageID(), 0x00400000, """
+				imm r0,#123
+				add r0,#7
+				""", Map.ofEntries(
+			Map.entry(0x00400000L, """
+					r1 = 0xbeef;
+					emu_exec_decoded();
+					""")));
+
+		tr.runDecodeErr(0x00400004);
+		assertEquals(123 + 7, tr.getLongRegVal("r0"));
+		assertEquals(0xbeef, tr.getLongRegVal("r1"));
+	}
+
+	@Test
+	public void testEmuInjectionAtEntrySkip() throws Exception {
+		Translation tr = translateLang(getLanguageID(), 0x00400000, """
+				imm r0,#123
+				add r0,#7
+				""", Map.ofEntries(
+			Map.entry(0x00400000L, """
+					r1 = 0xbeef;
+					emu_skip_decoded();
+					""")));
+
+		tr.runDecodeErr(0x00400004);
+		assertEquals(7, tr.getLongRegVal("r0"));
+		assertEquals(0xbeef, tr.getLongRegVal("r1"));
+	}
+
+	@Test
+	public void testEmuInjectionAtEntryEmpty() throws Exception {
+		Translation tr = translateLang(getLanguageID(), 0x00400000, """
+				imm r0,#123
+				add r0,#7
+				""", Map.ofEntries(
+			Map.entry(0x00400000L, """
+					""")));
+		// Can't run, or else it loops. Just verify it doesn't crash.
+	}
+
+	@Test
 	public void testEmuInjectionCallEmuSkipDecoded() throws Exception {
 		Translation tr = translateLang(getLanguageID(), 0x00400000, """
 				imm r0,#123
@@ -3664,12 +3736,14 @@ public abstract class AbstractToyJitCodeGeneratorTest extends AbstractJitCodeGen
 		tr.runDecodeErr(0x00400004);
 		assertEquals(13, tr.getLongRegVal("r0"));
 
-		long countSCarrys = Stream.of(tr.run().instructions.toArray()).filter(i -> {
-			if (!(i instanceof MethodInsnNode mi)) {
+		long countSCarrys = tr.run().code().orElseThrow().elementStream().filter(c -> {
+			if (!(c instanceof InvokeInstruction ii)) {
 				return false;
 			}
-			return "sCarryLongRaw".equals(mi.name);
+			return "sCarryLongRaw".equals(ii.name().stringValue());
 		}).count();
-		assertEquals(1, countSCarrys);
+		long expected =
+			tr.thread().getMachine().getConfiguration().removeUnusedOperations() ? 1 : 2;
+		assertEquals(expected, countSCarrys);
 	}
 }

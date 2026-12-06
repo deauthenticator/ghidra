@@ -19,14 +19,14 @@ import java.awt.Component;
 import java.io.*;
 import java.util.*;
 
-import org.jdom.Document;
-import org.jdom.output.XMLOutputter;
+import org.jdom2.Document;
+import org.jdom2.output.XMLOutputter;
 
 import docking.ActionContext;
+import docking.DockingWindowManager;
 import docking.action.*;
 import docking.tool.ToolConstants;
 import docking.tool.util.DockingToolConstants;
-import docking.widgets.OptionDialog;
 import docking.widgets.fieldpanel.FieldPanel;
 import docking.widgets.fieldpanel.support.FieldSelection;
 import ghidra.app.events.ProgramActivatedPluginEvent;
@@ -55,10 +55,10 @@ import ghidra.program.model.symbol.Reference;
 import ghidra.program.util.ProgramLocation;
 import ghidra.program.util.ProgramSelection;
 import ghidra.util.Msg;
-import ghidra.util.SystemUtilities;
 import ghidra.util.xml.GenericXMLOutputter;
 
 public class VTSubToolManager implements VTControllerListener, OptionsChangeListener {
+	private final static String SAVED_MARKER_NAME = "HAS_BEEN_SAVED";
 	private final static String SOURCE_TOOL_NAME = "Version Tracking (SOURCE TOOL)";
 	private final static String DESTINATION_TOOL_NAME = "Version Tracking (DESTINATION TOOL)";
 
@@ -74,6 +74,46 @@ public class VTSubToolManager implements VTControllerListener, OptionsChangeList
 		this.plugin = plugin;
 		this.controller = plugin.getController();
 		controller.addListener(this);
+
+		refreshTools();
+
+	}
+
+	/**
+	 * Checks to see if the primary Version Tracking tool is new (meaning that it has not yet been
+	 * saved).  If the tool is new, we will delete any saved sub-tools.  This behavior allows users
+	 * to have the sub-tools also reset to the default state after the re-import their default 
+	 * Version Tracking tool. 
+	 */
+	private void refreshTools() {
+
+		// We add a PreferenceState to the tool that will get saved to the tool's xml.   This value
+		// is not part of the default Version Tracking tool.  Thus, if we preference exists, then
+		// we know the tool has previously been saved.
+		PluginTool tool = plugin.getTool();
+		DockingWindowManager dwm = tool.getWindowManager();
+		PreferenceState state = dwm.getPreferenceState(SAVED_MARKER_NAME);
+		if (state != null) {
+			Msg.trace(this, "Found a saved Version Tracking tool.");
+			return;
+		}
+
+		Msg.trace(this, "Found a new Version Tracking tool.  Deleting saved sub-tools.");
+		deleteSubTool(SOURCE_TOOL_NAME);
+		deleteSubTool(DESTINATION_TOOL_NAME);
+
+		PreferenceState newState = new PreferenceState();
+		dwm.putPreferenceState(SAVED_MARKER_NAME, newState);
+	}
+
+	private void deleteSubTool(String name) {
+
+		String toolFileName = name + ".tool";
+		File toolFile = new File(ToolUtils.getApplicationToolDirPath(), toolFileName);
+		if (toolFile.exists()) {
+			Msg.trace(this, "Deleting sub-tool: " + toolFile);
+			toolFile.delete();
+		}
 	}
 
 	Program openDestinationProgram(DomainFile domainFile, Component parent) {
@@ -297,11 +337,6 @@ public class VTSubToolManager implements VTControllerListener, OptionsChangeList
 		return action;
 	}
 
-	private void closeSessionLater() {
-		SystemUtilities.runSwingLater(() -> controller.closeVersionTrackingSession());
-
-	}
-
 	private List<DomainFile> getChangedPrograms(PluginTool subTool) {
 		List<DomainFile> domainFiles = new ArrayList<>();
 		if (subTool != null) {
@@ -386,7 +421,7 @@ public class VTSubToolManager implements VTControllerListener, OptionsChangeList
 		try {
 			OutputStream os = new FileOutputStream(toolFile);
 			Document doc = new Document(t.getToolTemplate(true).saveToXml());
-			XMLOutputter xmlOut = new GenericXMLOutputter();
+			XMLOutputter xmlOut = GenericXMLOutputter.getInstance();
 			xmlOut.output(doc, os);
 			os.close();
 		}
@@ -517,14 +552,7 @@ public class VTSubToolManager implements VTControllerListener, OptionsChangeList
 				return false;
 			}
 
-			int resp = OptionDialog.showYesNoDialog(tool.getToolFrame(), "Version Tracking",
-				"Closing this tool will terminate the active Version " +
-					"Tracking Session.\nContinue closing tool?");
-
-			if (resp != OptionDialog.NO_OPTION) {
-				closeSessionLater();
-			}
-			return false;
+			return true;
 		}
 
 		@Override
@@ -534,13 +562,10 @@ public class VTSubToolManager implements VTControllerListener, OptionsChangeList
 			if (dObj != sourceProgram && dObj != destintationProgram) {
 				return true;
 			}
-			int resp = OptionDialog.showYesNoDialog(tool.getToolFrame(), "Version Tracking",
-				"Closing this program will terminate " +
-					"the active Version Tracking Session.\nContinue?");
 
-			if (resp != OptionDialog.NO_OPTION) {
-				closeSessionLater();
-			}
+			// This method is called by various actions in each sub tool.  For now, don't let any
+			// of the non-VT sub tool actions close the source and destination program.  If we find
+			// a use case for this to be allowed, then handle that case specifically.
 			return false;
 		}
 
@@ -836,5 +861,14 @@ public class VTSubToolManager implements VTControllerListener, OptionsChangeList
 
 	public ColorizingService getDestinationColorizingService() {
 		return destinationTool.getService(ColorizingService.class);
+	}
+
+	public List<PluginTool> getSubordinateTools() {
+
+		if (sourceTool == null || destinationTool == null) {
+			return List.of(); // may happen in the test environment
+		}
+
+		return List.of(sourceTool, destinationTool);
 	}
 }

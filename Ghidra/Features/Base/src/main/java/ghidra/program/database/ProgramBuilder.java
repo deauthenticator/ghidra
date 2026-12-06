@@ -51,6 +51,7 @@ import ghidra.program.model.util.*;
 import ghidra.program.util.DefaultLanguageService;
 import ghidra.program.util.GhidraProgramUtilities;
 import ghidra.test.AbstractGhidraHeadedIntegrationTest;
+import ghidra.test.TestEnv;
 import ghidra.util.*;
 import ghidra.util.exception.*;
 import ghidra.util.task.TaskMonitor;
@@ -58,6 +59,8 @@ import utility.function.ExceptionalCallback;
 
 // TODO: Move this class into a different package (i.e., ghidra.test.program)
 public class ProgramBuilder {
+
+	private static Set<ProgramBuilder> allBuilders = new HashSet<>();
 
 	public static final String _ARM = "ARM:LE:32:v7";
 	public static final String _AARCH64 = "AARCH64:LE:64:v8A";
@@ -138,6 +141,9 @@ public class ProgramBuilder {
 		CompilerSpec compilerSpec = compilerSpecID == null ? language.getDefaultCompilerSpec()
 				: language.getCompilerSpecByID(new CompilerSpecID(compilerSpecID));
 		program = new ProgramDB(name, language, compilerSpec, consumer == null ? this : consumer);
+
+		allBuilders.add(this);
+
 		setAnalyzed();
 		program.setTemporary(true); // ignore changes
 	}
@@ -151,6 +157,9 @@ public class ProgramBuilder {
 	public ProgramBuilder(String name, Language language) throws Exception {
 		CompilerSpec compilerSpec = language.getDefaultCompilerSpec();
 		program = new ProgramDB(name, language, compilerSpec, this);
+
+		allBuilders.add(this);
+
 		setAnalyzed();
 		program.setTemporary(true); // ignore changes
 	}
@@ -214,7 +223,19 @@ public class ProgramBuilder {
 		return addr;
 	}
 
+	/**
+	 * A methods called by {@link TestEnv} to cleanup all resources.
+	 */
+	public static void disposeAllBuilders() {
+		HashSet<ProgramBuilder> set = new HashSet<>(allBuilders);
+		allBuilders.clear();
+		for (ProgramBuilder builder : set) {
+			builder.dispose();
+		}
+	}
+
 	public void dispose() {
+		allBuilders.remove(this);
 		if (program.isUsedBy(this)) {
 
 			// Make sure any buffered events are processed before we release.  This fixes a timing
@@ -314,6 +335,19 @@ public class ProgramBuilder {
 			block.setComment(comment);
 			return block;
 		});
+	}
+
+	public MemoryBlock createMappedMemory(String name, String address, int size,
+			String mappedAddress) {
+		return tx(() -> {
+			Address blockAddress = addr(address);
+			Address mapAddress = addr(mappedAddress);
+			Memory memory = program.getMemory();
+			MemoryBlock block =
+				memory.createByteMappedBlock(name, blockAddress, mapAddress, size, false);
+			return block;
+		});
+
 	}
 
 	public MemoryBlock createUninitializedMemory(String name, String address, int size) {
@@ -866,6 +900,18 @@ public class ProgramBuilder {
 		}
 	}
 
+	/**
+	 * Creates a non-null-terminated ascii string at the given address 
+	 * @param address the address
+	 * @param string the string 
+	 * @return the new data
+	 * @throws Exception if there is an exception
+	 */
+	public Data createString(String address, String string) throws Exception {
+		return createString(address, string, StandardCharsets.US_ASCII, false,
+			StringDataType.dataType);
+	}
+
 	public Data createString(String address, String string, Charset charset, boolean nullTerminate,
 			DataType dataType) throws Exception {
 		if (nullTerminate) {
@@ -1042,8 +1088,7 @@ public class ProgramBuilder {
 
 			SymbolTable symTable = program.getSymbolTable();
 			ExternalManager extMgr = program.getExternalManager();
-			Namespace namespace = extMgr.addExternalLibraryName(libraryName, sourceType);
-
+			Namespace namespace = null;
 			String myExternalLabel = externalLabel;
 			if (myExternalLabel != null && myExternalLabel.indexOf(Namespace.DELIMITER) > 0) {
 				// External manager API does not yet support creation of namespaces within
@@ -1057,7 +1102,7 @@ public class ProgramBuilder {
 			Reference ref = refMgr.addExternalReference(addr(fromAddress), libraryName,
 				myExternalLabel, eAddress, sourceType, opIndex, refType);
 
-			if (!(namespace instanceof Library)) {
+			if (namespace != null) {
 				Symbol s = symTable.getSymbol(ref);
 				s.setNamespace(namespace);
 			}
@@ -1081,7 +1126,8 @@ public class ProgramBuilder {
 			ExternalLocation extLoc =
 				em.addExtFunction(Library.UNKNOWN, originalName, eAddress, SourceType.IMPORTED);
 			Library lib = em.addExternalLibraryName(libName, SourceType.IMPORTED);
-			extLoc.setName(lib, functionName, SourceType.IMPORTED);
+			extLoc.setName(null, functionName, SourceType.IMPORTED);
+			extLoc.setLibrary(lib);
 			return extLoc;
 		});
 	}

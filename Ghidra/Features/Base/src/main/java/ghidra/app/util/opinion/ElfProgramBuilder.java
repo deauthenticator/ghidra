@@ -25,8 +25,6 @@ import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
 import org.apache.commons.lang3.StringUtils;
 
 import ghidra.app.cmd.label.SetLabelPrimaryCmd;
-import ghidra.app.plugin.core.analysis.rust.RustConstants;
-import ghidra.app.plugin.core.analysis.rust.RustUtilities;
 import ghidra.app.util.*;
 import ghidra.app.util.bin.*;
 import ghidra.app.util.bin.format.MemoryLoadable;
@@ -52,9 +50,7 @@ import ghidra.program.model.reloc.*;
 import ghidra.program.model.reloc.Relocation.Status;
 import ghidra.program.model.scalar.Scalar;
 import ghidra.program.model.symbol.*;
-import ghidra.program.model.util.AddressSetPropertyMap;
 import ghidra.program.model.util.CodeUnitInsertionException;
-import ghidra.program.util.ExternalSymbolResolver;
 import ghidra.util.*;
 import ghidra.util.datastruct.*;
 import ghidra.util.exception.*;
@@ -188,8 +184,6 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 			adjustReadOnlyMemoryRegions(monitor);
 
 			markupElfInfoProducers(monitor);
-
-			setCompiler(monitor);
 
 			success = true;
 		}
@@ -458,7 +452,8 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 			String[] neededLibs = elf.getDynamicLibraryNames();
 			for (String neededLib : neededLibs) {
 				monitor.checkCancelled();
-				props.setString(ExternalSymbolResolver.getRequiredLibraryProperty(libraryIndex++),
+				props.setString(
+					AbstractLibrarySupportLoader.getRequiredLibraryProperty(libraryIndex++),
 					neededLib);
 			}
 		}
@@ -617,13 +612,13 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 				set.delete(startAddr, block.getEnd());
 			}
 		}
-		catch (MemoryBlockException | LockException | NotFoundException e) {
+		catch (MemoryBlockException | LockException e) {
 			throw new AssertException(e); // unexpected
 		}
 	}
 
 	private MemoryBlock setReadOnlyBlockRange(MemoryBlock block, AddressRange range)
-			throws MemoryBlockException, LockException, NotFoundException {
+			throws MemoryBlockException, LockException {
 		if (!block.isWrite()) {
 			return block;
 		}
@@ -996,9 +991,7 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 
 			int symbolIndex = reloc.getSymbolIndex();
 			String symbolName = symbolTable != null ? symbolTable.getSymbolName(symbolIndex) : "";
-			if (symbolName != null && SymbolUtilities.containsInvalidChars(symbolName)) {
-				symbolName = getEscapedSymbolName(symbolName);
-			}
+			symbolName = ElfSymbolNameUtils.replaceInvalidChars(symbolName);
 
 			Address baseAddress = relocationSpace.getTruncatedAddress(baseWordOffset, true);
 
@@ -1187,7 +1180,7 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 	private void markupProgramHeaders(TaskMonitor monitor) {
 
 		int headerCount = elf.getProgramHeaderCount();
-		int size = elf.e_phentsize() * headerCount;
+		long size = (long) elf.e_phentsize() * headerCount;
 		if (size == 0) {
 			return;
 		}
@@ -1197,7 +1190,7 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 		Structure phStructDt = (Structure) elf.getProgramHeaders()[0].toDataType();
 		phStructDt = phStructDt.clone(program.getDataTypeManager());
 
-		Array arrayDt = new ArrayDataType(phStructDt, headerCount, size);
+		Array arrayDt = new ArrayDataType(phStructDt, headerCount, -1);
 
 		Address headerAddr = findLoadAddress(elf.e_phoff(), size);
 
@@ -1216,8 +1209,17 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 
 			addElfHeaderReferenceMarkup(elf.getPhoffComponentOrdinal(), headerAddr);
 
-			Data array =
-				createData(headerAddr, program.getDataTypeManager().resolve(arrayDt, null));
+			if (elf.e_phentsize() != phStructDt.getAlignedLength()) {
+				String msg =
+					"Unable to markup ELF Program Header table due to irregular 'e_phentsize' value: " +
+						elf.e_phentsize();
+				listing.setComment(headerAddr, CommentType.PRE, msg);
+				log(msg);
+				return;
+			}
+
+			Data array = applyMarkupData(headerAddr, arrayDt, "Program Headers",
+				elf.hasTruncatedProgramHeaders());
 			if (array == null) {
 				return;
 			}
@@ -1230,6 +1232,9 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 				monitor.incrementProgress(1);
 
 				Data d = array.getComponent(i);
+				if (d == null) {
+					break; // assume truncated markup
+				}
 				d.setComment(CommentType.EOL, programHeaders[i].getComment());
 				if (programHeaders[i].getType() == ElfProgramHeaderConstants.PT_NULL) {
 					continue;
@@ -1254,7 +1259,7 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 	private void markupSectionHeaders(TaskMonitor monitor) {
 
 		int headerCount = elf.getSectionHeaderCount();
-		int size = elf.e_shentsize() * headerCount;
+		long size = (long) elf.e_shentsize() * headerCount;
 		if (size == 0) {
 			return;
 		}
@@ -1264,7 +1269,7 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 		Structure shStructDt = (Structure) elf.getSections()[0].toDataType();
 		shStructDt = shStructDt.clone(program.getDataTypeManager());
 
-		Array arrayDt = new ArrayDataType(shStructDt, headerCount, elf.e_shentsize());
+		Array arrayDt = new ArrayDataType(shStructDt, headerCount, -1);
 
 		Address headerAddr = findLoadAddress(elf.e_shoff(), size);
 
@@ -1283,8 +1288,17 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 
 			addElfHeaderReferenceMarkup(elf.getShoffComponentOrdinal(), headerAddr);
 
-			Data array =
-				createData(headerAddr, program.getDataTypeManager().resolve(arrayDt, null));
+			if (elf.e_shentsize() != shStructDt.getAlignedLength()) {
+				String msg =
+					"Unable to markup ELF Section Header table due to irregular 'e_shentsize' value: " +
+						elf.e_shentsize();
+				listing.setComment(headerAddr, CommentType.PRE, msg);
+				log(msg);
+				return;
+			}
+
+			Data array = applyMarkupData(headerAddr, arrayDt, "Section Headers",
+				elf.hasTruncatedSectionHeaders());
 			if (array == null) {
 				return;
 			}
@@ -1296,6 +1310,9 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 				monitor.incrementProgress(1);
 
 				Data d = array.getComponent(i);
+				if (d == null) {
+					break; // assume truncated markup
+				}
 				String comment = sections[i].getNameAsString();
 				String type = sections[i].getTypeAsString();
 				if (type != null) {
@@ -1335,14 +1352,8 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 	private void markupRelocationTable(Address relocTableAddr, ElfRelocationTable relocTable,
 			TaskMonitor monitor) {
 		try {
-			DataType dataType = relocTable.toDataType();
-			if (dataType != null) {
-				listing.createData(relocTableAddr, dataType);
-			}
-			else {
-				listing.setComment(relocTableAddr, CommentType.PRE,
-					"ELF Relocation Table (markup not yet supported)");
-			}
+			applyMarkupData(relocTableAddr, relocTable.toDataType(), "Relocation Table",
+				relocTable.isParsedRelocationCountReduced());
 		}
 		catch (Exception e) {
 			log("Failed to properly markup relocation table: " + getMessage(e));
@@ -1584,8 +1595,7 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 				symbolTableAddr = findLoadAddress(symbolTableSection, 0);
 			}
 			else {
-				symbolTableAddr =
-					findLoadAddress(elfSymbolTable.getFileOffset(), elfSymbolTable.getLength());
+				symbolTableAddr = findLoadAddress(elfSymbolTable.getFileOffset(), 1);
 			}
 
 			ElfSymbol[] symbols = elfSymbolTable.getSymbols();
@@ -2108,7 +2118,7 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 			}
 
 			try {
-				boolean isPrimary = (elfSymbol.getType() == ElfSymbol.STT_FUNC) ||
+				boolean isPrimary = elfSymbol.isFunction() ||
 					(elfSymbol.getType() == ElfSymbol.STT_OBJECT) || (elfSymbol.getSize() != 0);
 				// don't displace existing primary unless symbol is a function or object symbol
 				if (name.contains("@")) {
@@ -2119,10 +2129,10 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 					isPrimary = (existingSym == null);
 				}
 
-				if (SymbolUtilities.containsInvalidChars(name)) {
-					String escapedName = getEscapedSymbolName(name);
-					log("Unsupported symbol name has been escaped: \"" + escapedName + "\"");
-					name = escapedName;
+				String validatedName = ElfSymbolNameUtils.replaceInvalidChars(name);
+				if (name != validatedName) {
+					log("Unsupported symbol name has been escaped: \"" + validatedName + "\"");
+					name = validatedName;
 				}
 
 				createSymbol(address, name, isPrimary, elfSymbol.isAbsolute(), null);
@@ -2133,8 +2143,8 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 					program.getSymbolTable().addExternalEntryPoint(address);
 				}
 
-				if (elfSymbol.getType() == ElfSymbol.STT_FUNC) {
-					Function existingFunction = program.getFunctionManager().getFunctionAt(address);
+				Function existingFunction = program.getFunctionManager().getFunctionAt(address);
+				if (elfSymbol.isFunction(true)) {
 					if (existingFunction == null) {
 						Function f = createOneByteFunction(null, address, false);
 						if (f != null) {
@@ -2152,33 +2162,16 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 						}
 					}
 				}
+				else if (elfSymbol.isFunction(false) && existingFunction == null) {
+					AbstractProgramLoader.markProperty(program, address, Program.CODE_MAP_NAME);
+					AbstractProgramLoader.markProperty(program, address,
+						Program.COLD_ENTRY_MAP_NAME);
+				}
 			}
 			catch (DuplicateNameException e) {
 				throw new RuntimeException("Unexpected Exception", e);
 			}
 		}
-	}
-
-	private String getEscapedSymbolName(String name) {
-		// Do not preclude use of UTF8 strings
-		StringBuilder escapedBuf = new StringBuilder();
-		name.codePoints().forEach(cp -> {
-			if (cp < 0x20) {
-				// Format as ^Control character for consistency with readelf
-				cp += 0x40; // get ASCII control character, starts with ^@
-				escapedBuf.append('^');
-				escapedBuf.appendCodePoint(cp);
-			}
-			else if (cp == 0x7F) {
-				// Format as ^? character for consistency with readelf
-				escapedBuf.append("^?");
-			}
-			else {
-				// Assume valid code point
-				escapedBuf.appendCodePoint(cp);
-			}
-		});
-		return escapedBuf.toString();
 	}
 
 	@Override
@@ -2189,25 +2182,6 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 	@Override
 	public Address getElfSymbolAddress(ElfSymbol elfSymbol) {
 		return symbolMap.get(elfSymbol);
-	}
-
-	@Override
-	public void markAsCode(Address address) {
-		// TODO: this should be in a common place, so all importers can communicate that something
-		// is code or data.
-		AddressSetPropertyMap codeProp = program.getAddressSetPropertyMap("CodeMap");
-		if (codeProp == null) {
-			try {
-				codeProp = program.createAddressSetPropertyMap("CodeMap");
-			}
-			catch (DuplicateNameException e) {
-				codeProp = program.getAddressSetPropertyMap("CodeMap");
-			}
-		}
-
-		if (codeProp != null) {
-			codeProp.add(address, address);
-		}
 	}
 
 	@Override
@@ -2464,22 +2438,6 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 		}
 	}
 
-	private void setCompiler(TaskMonitor monitor) throws CancelledException {
-		// Check for Rust
-		try {
-			if (RustUtilities.isRust(program, memory.getBlock(ElfSectionHeaderConstants.dot_rodata),
-				monitor)) {
-				program.setCompiler(RustConstants.RUST_COMPILER);
-				int extensionCount = RustUtilities.addExtensions(program, monitor,
-					RustConstants.RUST_EXTENSIONS_UNIX);
-				log.appendMsg("Installed " + extensionCount + " Rust cspec extensions");
-			}
-		}
-		catch (IOException e) {
-			log.appendMsg("Rust error: " + e.getMessage());
-		}
-	}
-
 	private void markupHashTable(TaskMonitor monitor) {
 
 		ElfDynamicTable dynamicTable = elf.getDynamicTable();
@@ -2667,16 +2625,75 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 		}
 	}
 
+	/**
+	 * Create listing markup data with possible array truncation.
+	 * @param addr listing address
+	 * @param dt datatype to be applied
+	 * @param description brief markup type description for errors and applied comment(s)
+	 * @param truncated true if parsed data had been truncated (as reflected by dt length)
+	 * @return applied data or null
+	 */
+	private Data applyMarkupData(Address addr, DataType dt, String description, boolean truncated) {
+		AddressRange rangeContainingStart =
+			program.getMemory().getAllInitializedAddressSet().getRangeContaining(addr);
+		if (rangeContainingStart == null) {
+			log("Failed to markup " + description + " at " + addr +
+				" (initialized memory not found)");
+			return null;
+		}
+
+		if (dt == null) {
+			listing.setComment(addr, CommentType.PRE,
+				"ELF " + description + " markup not supported or table is too large)");
+			return null;
+		}
+
+		dt = dt.clone(program.getDataTypeManager()); // ensure we have proper data organization
+
+		// Check array markup case which may require truncation
+		if (dt instanceof Array arrayDt) {
+			Address endAddr;
+			try {
+				endAddr = addr.addNoWrap(dt.getLength() - 1);
+				truncated |= !rangeContainingStart.contains(endAddr);
+			}
+			catch (AddressOverflowException e) {
+				endAddr = addr.getAddressSpace().getMaxAddress();
+				truncated = true;
+			}
+			rangeContainingStart = rangeContainingStart.intersectRange(addr, endAddr);
+
+			long availSpace = rangeContainingStart.getMaxAddress().subtract(addr) + 1;
+			DataType elementDt = arrayDt.getDataType();
+			int reducedElementCount = (int) (availSpace / elementDt.getAlignedLength());
+			if (reducedElementCount == 0) {
+				return null;
+			}
+			dt = new ArrayDataType(elementDt, reducedElementCount, -1,
+				program.getDataTypeManager());
+		}
+
+		Data data = createData(addr, dt);
+		if (data != null && truncated) {
+			listing.setComment(addr, CommentType.PRE,
+				"WARNING: Incomplete markup! " + description + " has been truncated");
+		}
+		return data;
+	}
+
 	private void markupSymbolTable(Address symbolTableAddr, ElfSymbolTable symbolTable,
 			TaskMonitor monitor) {
 
 		Data array = null;
 		try {
-			array = listing.createData(symbolTableAddr, symbolTable.toDataType());
+			array = applyMarkupData(symbolTableAddr, symbolTable.toDataType(), "Symbol Table",
+				symbolTable.hasTruncatedSymbolTable());
 		}
 		catch (Exception e) {
-			log("Failed to properly markup symbol table at " + symbolTableAddr + ": " +
-				getMessage(e));
+			// ignore
+		}
+
+		if (array == null) {
 			return;
 		}
 
@@ -3273,8 +3290,6 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 		long loadSizeBytes = elfProgramHeader.getAdjustedLoadSize();
 		long fullSizeBytes = elfProgramHeader.getAdjustedMemorySize();
 
-		boolean maintainExecuteBit = elf.getSectionHeaderCount() == 0;
-
 		if (fullSizeBytes <= 0) {
 			if (!space.isLoadedMemorySpace() && loadSizeBytes > 0) {
 				fullSizeBytes = loadSizeBytes;
@@ -3298,16 +3313,12 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 
 			String comment = getSectionComment(addr, fullSizeBytes, space.getAddressableUnitSize(),
 				elfProgramHeader.getDescription(), address.isLoadedMemoryAddress());
-			if (!maintainExecuteBit && elfProgramHeader.isExecute()) {
-				comment += " (disabled execute bit)";
-			}
 
 			String blockName = getSegmentName(elfProgramHeader, segmentNumber);
 			if (loadSizeBytes != 0) {
 				addInitializedMemorySection(elfProgramHeader, elfProgramHeader.getOffset(),
 					loadSizeBytes, address, blockName, elfProgramHeader.isRead(),
-					elfProgramHeader.isWrite(),
-					maintainExecuteBit ? elfProgramHeader.isExecute() : false, comment,
+					elfProgramHeader.isWrite(), elfProgramHeader.isExecute(), comment,
 					isFragmentationOK,
 					elfProgramHeader.getType() == ElfProgramHeaderConstants.PT_LOAD);
 			}
@@ -3494,11 +3505,11 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 		}
 
 		Address address = null;
+		ElfProgramHeader loadHeader = elf.getProgramLoadHeaderContaining(addr);
 
 		if (sectionByteLength == 0 &&
 			elfSectionToLoad.getType() == ElfSectionHeaderConstants.SHT_PROGBITS) {
 			// Check for and consume uninitialized portion of PT_LOAD segment if possible
-			ElfProgramHeader loadHeader = elf.getProgramLoadHeaderContaining(addr);
 			if (loadHeader != null) {
 				// NOTE: should never apply to relocatable ELF
 				Address segmentStart = getSegmentLoadAddress(loadHeader);
@@ -3537,6 +3548,19 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 
 		final String blockName = elfSectionToLoad.getNameAsString();
 
+		boolean isExecute = elfSectionToLoad.isExecutable();
+		boolean isWrite = elfSectionToLoad.isWritable();
+		boolean isRead = true;
+
+		if (loadHeader != null) {
+			// If PT_LOAD exists, defer to it for permissions
+			// NOTE: This does not handle a section not fully contained within a program 
+			// header loaded region
+			isExecute = loadHeader.isExecute();
+			isWrite = loadHeader.isWrite();
+			isRead = loadHeader.isRead();
+		}
+
 		try {
 			if (loadOffset == -1 ||
 				elfSectionToLoad.getType() == ElfSectionHeaderConstants.SHT_NOBITS) {
@@ -3548,7 +3572,7 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 					getSectionComment(addr, sectionByteLength, space.getAddressableUnitSize(),
 						elfSectionToLoad.getTypeAsString(), address.isLoadedMemoryAddress());
 				addUninitializedMemorySection(elfSectionToLoad, sectionByteLength, address,
-					blockName, true, elfSectionToLoad.isWritable(), elfSectionToLoad.isExecutable(),
+					blockName, isRead, isWrite, isExecute,
 					comment, false);
 			}
 			else {
@@ -3556,8 +3580,8 @@ class ElfProgramBuilder extends MemorySectionResolver implements ElfLoadHelper {
 					getSectionComment(addr, sectionByteLength, space.getAddressableUnitSize(),
 						elfSectionToLoad.getTypeAsString(), address.isLoadedMemoryAddress());
 				addInitializedMemorySection(elfSectionToLoad, loadOffset, sectionByteLength,
-					address, blockName, elfSectionToLoad.isAlloc(), elfSectionToLoad.isWritable(),
-					elfSectionToLoad.isExecutable(), comment, false, elfSectionToLoad.isAlloc());
+					address, blockName, isRead, isWrite,
+					isExecute, comment, false, elfSectionToLoad.isAlloc());
 			}
 		}
 		catch (AddressOverflowException e) {

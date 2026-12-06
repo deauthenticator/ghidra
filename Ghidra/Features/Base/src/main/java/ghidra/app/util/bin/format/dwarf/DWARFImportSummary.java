@@ -41,6 +41,7 @@ public class DWARFImportSummary {
 	int paramZeroLenDataType;
 	public int badSourceFileCount;
 	public int numEnumsCreated;
+	public int tombstonedSourceLineEntrySkippedCount;
 
 	Set<Integer> dwarfVers = new HashSet<>();
 	int compUnitCount;
@@ -169,7 +170,7 @@ public class DWARFImportSummary {
 	void addProblematicDWARFExpression(DWARFExpression expr) {
 		if (expr != null) {
 			expr = expr.toGenericForm();
-			failedExpressions.compute(expr, (prevexpr, count) -> count != null ? count + 1 : 1);
+			failedExpressions.compute(expr, (_, count) -> count != null ? count + 1 : 1);
 		}
 	}
 }

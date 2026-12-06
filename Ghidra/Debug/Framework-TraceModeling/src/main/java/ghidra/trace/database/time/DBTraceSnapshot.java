@@ -19,6 +19,7 @@ import java.io.IOException;
 
 import db.DBRecord;
 import ghidra.trace.database.target.DBTraceObject;
+import ghidra.trace.database.time.DBTraceTimeManager.DBTraceFork;
 import ghidra.trace.model.Trace;
 import ghidra.trace.model.target.TraceObject;
 import ghidra.trace.model.target.TraceObjectValue;
@@ -26,9 +27,7 @@ import ghidra.trace.model.target.iface.TraceEventScope;
 import ghidra.trace.model.thread.TraceThread;
 import ghidra.trace.model.time.TraceSnapshot;
 import ghidra.trace.model.time.schedule.TraceSchedule;
-import ghidra.trace.model.time.schedule.TraceSchedule.TimeRadix;
-import ghidra.util.LockHold;
-import ghidra.util.Msg;
+import ghidra.util.*;
 import ghidra.util.database.*;
 import ghidra.util.database.annot.*;
 
@@ -68,6 +67,7 @@ public class DBTraceSnapshot extends DBAnnotatedObject implements TraceSnapshot 
 
 	private TraceThread eventThread;
 	private TraceSchedule schedule;
+	private boolean isFork;
 
 	public DBTraceSnapshot(DBTraceTimeManager manager, DBCachedObjectStore<?> store,
 			DBRecord record) {
@@ -80,19 +80,31 @@ public class DBTraceSnapshot extends DBAnnotatedObject implements TraceSnapshot 
 		if (created) {
 			threadKey = -1;
 			scheduleStr = "";
+			isFork = false;
 		}
 		else {
 			eventThread = manager.threadManager.getThread(threadKey);
 			if (!"".equals(scheduleStr)) {
 				try {
-					schedule = TraceSchedule.parse(scheduleStr, TimeRadix.DEC);
+					schedule = TraceSchedule.parse(scheduleStr, Radix.DEC);
 				}
 				catch (IllegalArgumentException e) {
 					Msg.error(this, "Could not parse schedule: " + schedule, e);
 					// Leave as null (or previous value?)
 				}
 			}
+			isFork = computeIsFork();
 		}
+	}
+
+	protected boolean computeIsFork() {
+		if (key == Long.MIN_VALUE) {
+			return false;
+		}
+		if (schedule == null) {
+			return false;
+		}
+		return schedule.getSnap() != key - 1;
 	}
 
 	@Override
@@ -202,11 +214,28 @@ public class DBTraceSnapshot extends DBAnnotatedObject implements TraceSnapshot 
 	}
 
 	@Override
+	public boolean isFork() {
+		try (LockHold hold = LockHold.lock(manager.lock.readLock())) {
+			return isFork;
+		}
+	}
+
+	@Override
 	public void setSchedule(TraceSchedule schedule) {
 		try (LockHold hold = LockHold.lock(manager.lock.writeLock())) {
 			this.schedule = schedule;
-			this.scheduleStr = schedule == null ? "" : schedule.toString(TimeRadix.DEC);
+			this.scheduleStr = schedule == null ? "" : schedule.toString(Radix.DEC);
+			this.isFork = computeIsFork();
 			update(SCHEDULE_COLUMN);
+
+			DBTraceFork foundFork = manager.forksBySnap.getOne(key);
+			if (foundFork != null && !isFork) {
+				manager.forkStore.delete(foundFork);
+			}
+			else if (foundFork == null && isFork) {
+				manager.forkStore.create().set(key);
+			}
+
 			manager.notifySnapshotChanged(this);
 		}
 	}
@@ -225,6 +254,28 @@ public class DBTraceSnapshot extends DBAnnotatedObject implements TraceSnapshot 
 			update(VERSION_COLUMN);
 			manager.notifySnapshotChanged(this);
 		}
+	}
+
+	@Override
+	public boolean isSnapOnly(boolean whenInconsistent) {
+		if (schedule == null && key < 0) {
+			return whenInconsistent;
+		}
+		return schedule == null || schedule.isSnapOnly();
+	}
+
+	@Override
+	public boolean isStale(boolean whenInconsistent) {
+		if (schedule == null) {
+			if (key < 0) {
+				return whenInconsistent;
+			}
+			return false; // A recorded snapshot
+		}
+		if (schedule.isSnapOnly()) {
+			return false;
+		}
+		return version < manager.trace.getEmulatorCacheVersion();
 	}
 
 	@Override

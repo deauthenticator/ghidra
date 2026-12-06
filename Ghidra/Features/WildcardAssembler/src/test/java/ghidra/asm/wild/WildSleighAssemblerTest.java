@@ -15,6 +15,7 @@
  */
 package ghidra.asm.wild;
 
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.*;
 import static org.junit.Assert.*;
 
@@ -229,7 +230,7 @@ public class WildSleighAssemblerTest extends AbstractGhidraHeadlessIntegrationTe
 	 */
 	protected List<String> getInstructionValuesHex(AssemblyResolutionResults results) {
 		return getInstructionValues(results).stream()
-				.map(x -> NumericUtilities.convertBytesToString(x, ":"))
+				.map(x -> HexFormat.ofDelimiter(":").formatHex(x))
 				.toList();
 	}
 
@@ -651,7 +652,7 @@ public class WildSleighAssemblerTest extends AbstractGhidraHeadlessIntegrationTe
 		byte[] expected = NumericUtilities.convertStringToBytes("8c800000");
 		for (var i = 1; i < 32; i++) {
 			expected[1] = (byte) (0x80 + i);
-			String expectedHex = NumericUtilities.convertBytesToString(expected, ":");
+			String expectedHex = HexFormat.ofDelimiter(":").formatHex(expected);
 			assertTrue("Expected to have " + expectedHex + " as an encoding",
 				allValidEncodings.contains(expectedHex));
 		}
@@ -688,7 +689,7 @@ public class WildSleighAssemblerTest extends AbstractGhidraHeadlessIntegrationTe
 		byte[] expected = NumericUtilities.convertStringToBytes("8c800000");
 		for (var i = 1; i < 32; i++) {
 			expected[1] = (byte) (0x80 + i);
-			String expectedHex = NumericUtilities.convertBytesToString(expected, ":");
+			String expectedHex = HexFormat.ofDelimiter(":").formatHex(expected);
 			assertTrue("Expected to have " + expectedHex + " as an encoding",
 				allValidEncodings.contains(expectedHex));
 		}
@@ -698,7 +699,7 @@ public class WildSleighAssemblerTest extends AbstractGhidraHeadlessIntegrationTe
 		expected = NumericUtilities.convertStringToBytes("9c00");
 		for (var i = 1; i < 8; i++) {
 			expected[1] = (byte) (0x20 * i);
-			String expectedHex = NumericUtilities.convertBytesToString(expected, ":");
+			String expectedHex = HexFormat.ofDelimiter(":").formatHex(expected);
 			assertTrue("Expected to have " + expectedHex + " as an encoding",
 				allValidEncodings.contains(expectedHex));
 		}

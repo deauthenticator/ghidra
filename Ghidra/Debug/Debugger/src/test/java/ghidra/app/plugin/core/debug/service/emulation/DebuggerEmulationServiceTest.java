@@ -27,6 +27,7 @@ import org.junit.Test;
 import org.junit.experimental.categories.Category;
 
 import db.Transaction;
+import docking.action.DockingActionIf;
 import generic.Unique;
 import generic.test.category.NightlyCategory;
 import ghidra.app.plugin.assembler.*;
@@ -38,6 +39,7 @@ import ghidra.app.plugin.core.debug.service.platform.DebuggerPlatformServicePlug
 import ghidra.app.services.DebuggerEmulationService.EmulationResult;
 import ghidra.app.services.DebuggerStaticMappingService;
 import ghidra.app.services.DebuggerTraceManagerService.ActivationCause;
+import ghidra.debug.api.emulation.PcodeDebuggerAccess;
 import ghidra.debug.api.platform.DebuggerPlatformMapper;
 import ghidra.debug.api.tracemgr.DebuggerCoordinates;
 import ghidra.pcode.emu.*;
@@ -52,9 +54,10 @@ import ghidra.program.model.listing.ProgramContext;
 import ghidra.program.model.mem.Memory;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.util.ProgramLocation;
+import ghidra.trace.database.ToyDBTraceBuilder;
 import ghidra.trace.database.ToyDBTraceBuilder.ToySchemaBuilder;
 import ghidra.trace.model.*;
-import ghidra.trace.model.breakpoint.TraceBreakpointKind;
+import ghidra.trace.model.breakpoint.TraceBreakpointKind.CommonSet;
 import ghidra.trace.model.breakpoint.TraceBreakpointLocation;
 import ghidra.trace.model.guest.TracePlatform;
 import ghidra.trace.model.memory.TraceMemoryManager;
@@ -95,7 +98,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Register regPC = program.getRegister("pc");
 		Register regR0 = program.getRegister("r0");
 		Register regR1 = program.getRegister("r1");
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -111,8 +114,10 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		assertTrue(emulationPlugin.actionEmulateProgram.isEnabled());
-		performAction(emulationPlugin.actionEmulateProgram);
+		DockingActionIf actionEmulateProgram =
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM);
+		assertTrue(actionEmulateProgram.isEnabled());
+		performAction(actionEmulateProgram);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
@@ -150,7 +155,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Register regPC = program.getRegister("pc");
 		Register regR0 = program.getRegister("r0");
 		Register regR1 = program.getRegister("r1");
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -167,8 +172,10 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		assertTrue(emulationPlugin.actionEmulateProgram.isEnabled());
-		performAction(emulationPlugin.actionEmulateProgram);
+		DockingActionIf actionEmulateProgram =
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM);
+		assertTrue(actionEmulateProgram.isEnabled());
+		performAction(actionEmulateProgram);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
@@ -208,7 +215,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Register regPC = program.getRegister("PC");
 		Register regW0 = program.getRegister("W0");
 		Register regW1 = program.getRegister("W1");
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -225,8 +232,10 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		assertTrue(emulationPlugin.actionEmulateProgram.isEnabled());
-		performAction(emulationPlugin.actionEmulateProgram);
+		DockingActionIf actionEmulateProgram =
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM);
+		assertTrue(actionEmulateProgram.isEnabled());
+		performAction(actionEmulateProgram);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
@@ -270,7 +279,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Memory memory = program.getMemory();
 		Address addrText = addr(program, 0x00400000);
 		Address addrData = addr(program, 0x00600000);
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock("text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -290,7 +299,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		CompletableFuture<Void> settled;
 		TraceThread thread;
 		TraceMemorySpace regs;
-		try (Transaction tx = tb.startTransaction()) {
+		try (Transaction _ = tb.startTransaction()) {
 			tb.createRootObject(buildContext(), "Target");
 			thread = tb.getOrAddThread("Threads[0]", 0);
 			tb.createObjectsFramesAndRegs(thread, Lifespan.nowOn(0), tb.host, 1);
@@ -325,7 +334,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		AssemblyBuffer buf = new AssemblyBuffer(asm, tb.addr(x64, 0x00400000));
 		TraceMemoryManager mem = tb.trace.getMemoryManager();
 		TraceThread thread;
-		try (Transaction tx = tb.startTransaction()) {
+		try (Transaction _ = tb.startTransaction()) {
 			tb.createRootObject(buildContext(), "Target");
 			thread = tb.getOrAddThread("Threads[0]", 0);
 			tb.createObjectsFramesAndRegs(thread, Lifespan.nowOn(0), tb.host, 1);
@@ -353,7 +362,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		waitForPass(() -> assertEquals(x64, traceManager.getCurrentPlatform().getLanguage()));
 		TracePlatform platform = traceManager.getCurrentPlatform();
 
-		try (Transaction tx = tb.startTransaction()) {
+		try (Transaction _ = tb.startTransaction()) {
 			tb.exec(platform, 0, thread, 0, "RIP = 0x00400000;");
 		}
 
@@ -375,7 +384,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Address addrText = addr(program, 0x00400000);
 		Register regPC = program.getRegister("pc");
 
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -388,7 +397,8 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		performEnabledAction(codeBrowser.getProvider(), emulationPlugin.actionEmulateProgram, true);
+		performEnabledAction(codeBrowser.getProvider(),
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM), true);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
@@ -419,7 +429,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Register regR1 = program.getRegister("r1");
 		Register regR2 = program.getRegister("r2");
 		Address addrI2;
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -437,7 +447,8 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		performEnabledAction(codeBrowser.getProvider(), emulationPlugin.actionEmulateProgram, true);
+		performEnabledAction(codeBrowser.getProvider(),
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM), true);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
@@ -445,10 +456,10 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		TraceThread thread = Unique.assertOne(trace.getThreadManager().getAllThreads());
 		TraceMemorySpace regs = trace.getMemoryManager().getMemoryRegisterSpace(thread, false);
 
-		try (Transaction tx = trace.openTransaction("Add breakpoint")) {
+		try (Transaction _ = trace.openTransaction("Add breakpoint")) {
 			trace.getBreakpointManager()
 					.addBreakpoint("Breakpoints[0]", Lifespan.nowOn(0), addrI2, Set.of(thread),
-						Set.of(TraceBreakpointKind.SW_EXECUTE), true, "test");
+						CommonSet.SWX.kinds(), true, "test");
 		}
 
 		EmulationResult result = emulationPlugin.run(trace.getPlatformManager().getHostPlatform(),
@@ -478,7 +489,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Address addrText = addr(program, 0x00400000);
 		Address addrI1;
 		Address addrI2;
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -496,20 +507,21 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		performEnabledAction(codeBrowser.getProvider(), emulationPlugin.actionEmulateProgram, true);
+		performEnabledAction(codeBrowser.getProvider(),
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM), true);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
 
 		TraceThread thread = Unique.assertOne(trace.getThreadManager().getAllThreads());
 
-		try (Transaction tx = trace.openTransaction("Add breakpoint")) {
+		try (Transaction _ = trace.openTransaction("Add breakpoint")) {
 			trace.getBreakpointManager()
 					.addBreakpoint("Breakpoints[0]", Lifespan.nowOn(0), addrText, Set.of(thread),
-						Set.of(TraceBreakpointKind.SW_EXECUTE), true, "test");
+						CommonSet.SWX.kinds(), true, "test");
 			TraceBreakpointLocation tb = trace.getBreakpointManager()
 					.addBreakpoint("Breakpoints[1]", Lifespan.nowOn(0), addrI1, Set.of(thread),
-						Set.of(TraceBreakpointKind.SW_EXECUTE), true, "test");
+						CommonSet.SWX.kinds(), true, "test");
 			// Force "partial instruction"
 			tb.setEmuSleigh(0, """
 					r1 = 0xbeef;
@@ -518,7 +530,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 					""");
 			trace.getBreakpointManager()
 					.addBreakpoint("Breakpoints[2]", Lifespan.nowOn(0), addrI2, Set.of(thread),
-						Set.of(TraceBreakpointKind.SW_EXECUTE), true, "test");
+						CommonSet.SWX.kinds(), true, "test");
 		}
 
 		assertEquals(0, emulationPlugin.cache.size());
@@ -553,7 +565,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Memory memory = program.getMemory();
 		Address addrText = addr(program, 0x00400000);
 		Address addrI1;
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -570,20 +582,21 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		performEnabledAction(codeBrowser.getProvider(), emulationPlugin.actionEmulateProgram, true);
+		performEnabledAction(codeBrowser.getProvider(),
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM), true);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
 
 		TraceThread thread = Unique.assertOne(trace.getThreadManager().getAllThreads());
 
-		try (Transaction tx = trace.openTransaction("Add breakpoint")) {
+		try (Transaction _ = trace.openTransaction("Add breakpoint")) {
 			trace.getBreakpointManager()
 					.addBreakpoint("Breakpoints[0]", Lifespan.nowOn(0), addrText, Set.of(thread),
-						Set.of(TraceBreakpointKind.SW_EXECUTE), true, "test");
+						CommonSet.SWX.kinds(), true, "test");
 			TraceBreakpointLocation tb = trace.getBreakpointManager()
 					.addBreakpoint("Breakpoints[1]", Lifespan.nowOn(0), addrI1, Set.of(thread),
-						Set.of(TraceBreakpointKind.SW_EXECUTE), true, "test");
+						CommonSet.SWX.kinds(), true, "test");
 			// Force "partial instruction"
 			tb.setEmuSleigh(0, """
 					r1 = 0xbeef;
@@ -622,7 +635,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Memory memory = program.getMemory();
 		Address addrText = addr(program, 0x00400000);
 		Address addrI1;
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -639,17 +652,18 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		performEnabledAction(codeBrowser.getProvider(), emulationPlugin.actionEmulateProgram, true);
+		performEnabledAction(codeBrowser.getProvider(),
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM), true);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
 
 		TraceThread thread = Unique.assertOne(trace.getThreadManager().getAllThreads());
 
-		try (Transaction tx = trace.openTransaction("Add breakpoint")) {
+		try (Transaction _ = trace.openTransaction("Add breakpoint")) {
 			TraceBreakpointLocation tb = trace.getBreakpointManager()
 					.addBreakpoint("Breakpoints[1]", Lifespan.nowOn(0), addrI1, Set.of(thread),
-						Set.of(TraceBreakpointKind.SW_EXECUTE), true, "test");
+						CommonSet.SWX.kinds(), true, "test");
 			// Force "partial instruction"
 			tb.setEmuSleigh(0, """
 					r1 = 0xbeef;
@@ -695,7 +709,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Register regR1 = program.getRegister("r1");
 		Register regR2 = program.getRegister("r2");
 		Address addrI2;
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -713,7 +727,8 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		performEnabledAction(codeBrowser.getProvider(), emulationPlugin.actionEmulateProgram, true);
+		performEnabledAction(codeBrowser.getProvider(),
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM), true);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
@@ -721,10 +736,10 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		TraceThread thread = Unique.assertOne(trace.getThreadManager().getAllThreads());
 		TraceMemorySpace regs = trace.getMemoryManager().getMemoryRegisterSpace(thread, false);
 
-		try (Transaction tx = trace.openTransaction("Add breakpoint")) {
+		try (Transaction _ = trace.openTransaction("Add breakpoint")) {
 			TraceBreakpointLocation tb = trace.getBreakpointManager()
 					.addBreakpoint("Breakpoints[0]", Lifespan.nowOn(0), addrI2, Set.of(thread),
-						Set.of(TraceBreakpointKind.SW_EXECUTE), true, "test");
+						CommonSet.SWX.kinds(), true, "test");
 			tb.setEmuSleigh(0, """
 					r1 = 0x5678;
 					emu_swi();
@@ -762,7 +777,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Register regR0 = program.getRegister("r0");
 		Register regR1 = program.getRegister("r1");
 		Register regR2 = program.getRegister("r2");
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -779,7 +794,8 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		performEnabledAction(codeBrowser.getProvider(), emulationPlugin.actionEmulateProgram, true);
+		performEnabledAction(codeBrowser.getProvider(),
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM), true);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
@@ -788,10 +804,10 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		TraceMemoryManager mem = trace.getMemoryManager();
 		TraceMemorySpace regs = mem.getMemoryRegisterSpace(thread, false);
 
-		try (Transaction tx = trace.openTransaction("Add breakpoint")) {
+		try (Transaction _ = trace.openTransaction("Add breakpoint")) {
 			trace.getBreakpointManager()
 					.addBreakpoint("Breakpoints[0]", Lifespan.nowOn(0), addr(trace, 0x1234),
-						Set.of(thread), Set.of(TraceBreakpointKind.READ), true, "test");
+						Set.of(thread), CommonSet.READ.kinds(), true, "test");
 		}
 
 		EmulationResult result = emulationPlugin.run(trace.getPlatformManager().getHostPlatform(),
@@ -825,7 +841,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Register regR0 = program.getRegister("r0");
 		Register regR2 = program.getRegister("r2");
 		Address addrI2;
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -843,7 +859,8 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		performEnabledAction(codeBrowser.getProvider(), emulationPlugin.actionEmulateProgram, true);
+		performEnabledAction(codeBrowser.getProvider(),
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM), true);
 
 		DebuggerCoordinates current = traceManager.getCurrent();
 		Trace trace = current.getTrace();
@@ -866,10 +883,10 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 			regs.getViewValue(scratch, regR2).getUnsignedValue());
 
 		// Inject some logic that would require a cache refresh to materialize
-		try (Transaction tx = trace.openTransaction("Add breakpoint")) {
+		try (Transaction _ = trace.openTransaction("Add breakpoint")) {
 			TraceBreakpointLocation tb = trace.getBreakpointManager()
 					.addBreakpoint("Breakpoints[0]", Lifespan.nowOn(0), addrI2, Set.of(thread),
-						Set.of(TraceBreakpointKind.SW_EXECUTE), true, "test");
+						CommonSet.SWX.kinds(), true, "test");
 			tb.setEmuSleigh(0, """
 					r1 = 0x5678;
 					emu_exec_decoded();
@@ -888,8 +905,8 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 			regs.getViewValue(scratch, regR2).getUnsignedValue());
 
 		// Invalidate the cache. View should update immediately
-		performEnabledAction(codeBrowser.getProvider(), emulationPlugin.actionInvalidateCache,
-			true);
+		performEnabledAction(codeBrowser.getProvider(),
+			emulationPlugin.getAction(emulationPlugin.INVALIDATE_CACHE), true);
 		waitForTasks();
 		assertEquals(new BigInteger("5678", 16),
 			regs.getViewValue(scratch, regR2).getUnsignedValue());
@@ -903,7 +920,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Memory memory = program.getMemory();
 		Address addrText = addr(program, 0x00400000);
 		Register regSP = program.getRegister("sp");
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -918,8 +935,10 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		assertTrue(emulationPlugin.actionEmulateProgram.isEnabled());
-		performAction(emulationPlugin.actionEmulateProgram);
+		DockingActionIf actionEmulateProgram =
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM);
+		assertTrue(actionEmulateProgram.isEnabled());
+		performAction(actionEmulateProgram);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
@@ -937,7 +956,7 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		Memory memory = program.getMemory();
 		Address addrText = addr(program, 0x00400000);
 		Register regSP = program.getRegister("sp");
-		try (Transaction tx = program.openTransaction("Initialize")) {
+		try (Transaction _ = program.openTransaction("Initialize")) {
 			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
 				(byte) 0, TaskMonitor.DUMMY, false);
 			blockText.setExecute(true);
@@ -950,8 +969,10 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		codeBrowser.goTo(new ProgramLocation(program, addrText));
 		waitForSwing();
 
-		assertTrue(emulationPlugin.actionEmulateProgram.isEnabled());
-		performAction(emulationPlugin.actionEmulateProgram);
+		DockingActionIf actionEmulateProgram =
+			emulationPlugin.getAction(emulationPlugin.EMULATE_PROGRAM);
+		assertTrue(actionEmulateProgram.isEnabled());
+		performAction(actionEmulateProgram);
 
 		Trace trace = traceManager.getCurrentTrace();
 		assertNotNull(trace);
@@ -968,14 +989,14 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 		intoProject(program);
 
 		long restartEmuSnap = 3;
-		try (Transaction tx = tb.startTransaction()) {
+		try (Transaction _ = tb.startTransaction()) {
 			tb.trace.getObjectManager().createRootObject(ProgramEmulationUtils.EMU_SESSION_SCHEMA);
 			tb.trace.getTimeManager().getSnapshot(restartEmuSnap, true);
 		}
 		traceManager.activateTrace(tb.trace);
 		traceManager.activateSnap(restartEmuSnap);
 
-		try (Transaction tx = tb.startTransaction()) {
+		try (Transaction _ = tb.startTransaction()) {
 			TracePlatform host = tb.trace.getPlatformManager().getHostPlatform();
 			DefaultPcodeDebuggerAccess access =
 				new DefaultPcodeDebuggerAccess(tool, null, host, restartEmuSnap);
@@ -1005,5 +1026,81 @@ public class DebuggerEmulationServiceTest extends AbstractGhidraHeadedDebuggerTe
 
 		PathFilter stackFilter = threadSchema.searchFor(TraceStack.class, false);
 		assertNotNull("Non-unique Stack", stackFilter.getSingletonPath());
+	}
+
+	/**
+	 * Tests that debugger-integrated emulators will read through to the mapped program(s) when
+	 * appropriate.
+	 * <p>
+	 * In this test, the case where bytes are read through is tested by virtue of instruction
+	 * decode. The emulator will ask for bytes from the state, the state will examine the trace and
+	 * eventually ask to have those bytes copied in from the mapped program, resulting in
+	 * successfully decoded instructions as assembled into the program.
+	 * <p>
+	 * The case where bytes MUST NOT be read through is tested via the load instruction, where we've
+	 * placed bytes into the trace itself at snapshot 0. The access object is set to source bytes
+	 * from snapshot 1. Even though the bytes are only KNOWN in snapshot 0, that's still "more
+	 * recent" than the static images, so we should get the trace bytes, not the static image bytes.
+	 * 
+	 * @throws Exception because
+	 */
+	@Test
+	public void testReadFromStatic() throws Exception {
+		createProgram();
+		intoProject(program);
+
+		Assembler asm = Assemblers.getAssembler(program);
+		Memory memory = program.getMemory();
+		Address addrText = addr(program, 0x00400000);
+		Address addrData = addr(program, 0x00000000);
+		Register regR0 = program.getRegister("r0");
+		try (Transaction _ = program.openTransaction("Initialize")) {
+			MemoryBlock blockText = memory.createInitializedBlock(".text", addrText, 0x1000,
+				(byte) 0, monitor, false);
+			blockText.setExecute(true);
+			asm.assemble(addrText,
+				"imm r0, #0x100",
+				"load r0, [r0]");
+			MemoryBlock blockData = memory.createInitializedBlock(".data", addrData, 0x1000,
+				(byte) 0, monitor, false);
+			blockData.putBytes(addr(program, 0x0100), arr("deadbeefcafeface"));
+		}
+
+		programManager.openProgram(program);
+		waitForSwing();
+
+		Trace trace = null;
+		try {
+			trace = ProgramEmulationUtils.launchEmulationTrace(program, addrText, this);
+			tb = new ToyDBTraceBuilder(trace);
+		}
+		finally {
+			if (trace != null) {
+				trace.release(this);
+			}
+		}
+
+		traceManager.openTrace(trace);
+		waitForSwing();
+
+		try (Transaction _ = tb.startTransaction()) {
+			TraceSnapshot snapshot = tb.trace.getTimeManager().getSnapshot(0, true);
+			long snap = snapshot.getKey();
+
+			tb.trace.getMemoryManager()
+					.putBytes(snap, tb.addr(0x0100), ByteBuffer.wrap(arr("600dbeef12345678")));
+		}
+
+		// Set access at one snap later
+		PcodeDebuggerAccess access = new DefaultPcodeDebuggerAccess(tool, null, tb.host, 1);
+		Writer writer = DebuggerEmulationIntegration.bytesDelayedWriteTrace(access);
+		PcodeEmulator emu = new PcodeEmulator(access.getLanguage(), writer.callbacks());
+		TraceThread traceThread = Unique.assertOne(tb.trace.getThreadManager().getAllThreads());
+		PcodeThread<byte[]> thread = emu.getThread(traceThread.getPath(), true);
+
+		thread.stepInstruction(2);
+
+		RegisterValue rv = thread.getState().inspectRegisterValue(regR0);
+		assertEquals("600dbeef12345678", rv.getUnsignedValue().toString(16));
 	}
 }

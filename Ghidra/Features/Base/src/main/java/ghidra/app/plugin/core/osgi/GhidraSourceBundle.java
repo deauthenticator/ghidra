@@ -20,7 +20,7 @@ import static java.util.stream.Collectors.*;
 import java.io.*;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.Map.Entry;
@@ -416,6 +416,9 @@ public class GhidraSourceBundle extends GhidraBundle {
 				buildErrors.remove(newSourceFile);
 			}
 		}
+
+		// remove errors for missing source files
+		buildErrors.keySet().removeIf(sourceFile -> !sourceFile.exists());
 	}
 
 	private boolean stillHasErrors(ResourceFile newSourceFile) {
@@ -630,7 +633,7 @@ public class GhidraSourceBundle extends GhidraBundle {
 			if (bundle != null) {
 				bundleHost.deactivateSynchronously(bundle);
 			}
-			return anythingChanged | wipeBinDir();
+			return anythingChanged || wipeBinDir();
 		}
 		catch (IOException | GhidraBundleException e) {
 			Msg.showError(this, null, "Source bundle clean error",
@@ -838,11 +841,12 @@ public class GhidraSourceBundle extends GhidraBundle {
 		for (Diagnostic<? extends JavaFileObject> diagnostic : diagnostics.getDiagnostics()) {
 			String error = diagnostic.toString() + "\n";
 			writer.write(error);
-			ResourceFileJavaFileObject sourceFileObject =
-				(ResourceFileJavaFileObject) diagnostic.getSource();
-			ResourceFile sourceFile = sourceFileObject.getFile();
-			buildError(sourceFile, error); // remember all errors for this file
-			filesWithErrors.add(sourceFileObject);
+			JavaFileObject obj = diagnostic.getSource();
+			if (obj instanceof ResourceFileJavaFileObject sourceFileObject) {
+				ResourceFile sourceFile = sourceFileObject.getFile();
+				buildError(sourceFile, error); // remember all errors for this file
+				filesWithErrors.add(sourceFileObject);
+			}
 		}
 		for (ResourceFileJavaFileObject sourceFileObject : filesWithErrors) {
 			if (sourceFiles.remove(sourceFileObject)) {
@@ -973,7 +977,7 @@ public class GhidraSourceBundle extends GhidraBundle {
 
 		Path activatorSourceFileName = bindir.resolve(activatorClassName + ".java");
 		try (PrintWriter activatorWriter = new PrintWriter(
-			Files.newBufferedWriter(activatorSourceFileName, Charset.forName("UTF-8")))) {
+			Files.newBufferedWriter(activatorSourceFileName, StandardCharsets.UTF_8))) {
 			activatorWriter.println("import " + GhidraBundleActivator.class.getName() + ";");
 			activatorWriter.println("import org.osgi.framework.BundleActivator;");
 			activatorWriter.println("import org.osgi.framework.BundleContext;");

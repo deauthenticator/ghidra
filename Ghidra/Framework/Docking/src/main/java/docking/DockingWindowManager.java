@@ -28,7 +28,7 @@ import java.util.function.Supplier;
 import javax.swing.*;
 
 import org.apache.commons.collections4.map.LazyMap;
-import org.jdom.Element;
+import org.jdom2.Element;
 
 import docking.action.*;
 import docking.action.builder.ActionBuilder;
@@ -1001,7 +1001,9 @@ public class DockingWindowManager implements PropertyChangeListener, Placeholder
 			return;
 		}
 
+		placeholder.toFront();
 		toFront(root.getWindow(placeholder));
+
 		if (emphasisze) {
 			placeholder.emphasize();
 		}
@@ -2028,6 +2030,13 @@ public class DockingWindowManager implements PropertyChangeListener, Placeholder
 		 		E -A long-running API shows a non-modal progress dialog.  This API then shows a
 		 		   results dialog which is also non-modal.  We do not want to parent the new dialog
 		 		   to the original dialog, since it is a progress dialog that will go away.
+		 		F -The user acts in a detached window, a dialog closes, and a new dialog is shown
+		 		   before the OS has made the detached window active again, so Java reports no
+		 		   active window, or still reports the closed dialog.  The new dialog should use
+		 		   the window the user last worked in, not the main tool frame, or that frame
+		 		   comes to the front when the dialog closes.  This applies to case 4 as well:
+		 		   with no showing active window, a background thread's dialog also uses the last
+		 		   active window.
 		
 		
 		 	For now, the easiest mental model to use is to always prefer the active non-transient
@@ -2112,13 +2121,24 @@ public class DockingWindowManager implements PropertyChangeListener, Placeholder
 	private static Window getJavaActiveWindow() {
 		KeyboardFocusManager kfm = KeyboardFocusManager.getCurrentKeyboardFocusManager();
 		Window activeWindow = kfm.getActiveWindow();
-		if (activeWindow == null) {
+		if (activeWindow != null && activeWindow.isShowing()) {
+			return activeWindow;
+		}
+
+		// Don't let non-showing windows be considered active.  There may be no active window, or
+		// a window that has just closed, when a dialog is shown before Java has finished updating
+		// the KeyboardFocusManager's active window.  (See Use Case 'F' in getParentWindow().)
+		DockingWindowManager dwm = getActiveInstance();
+		if (dwm == null) {
 			return null;
 		}
-		if (!activeWindow.isShowing()) {
-			return null; // don't let non-showing windows be considered active
+
+		// the last active window may be a dialog that has since closed; use its owner
+		Window w = dwm.lastActiveWindow;
+		while (w != null && !w.isShowing()) {
+			w = w.getOwner();
 		}
-		return activeWindow;
+		return w;
 	}
 
 	private static Window getActiveNonTransientWindow() {
@@ -2516,10 +2536,16 @@ public class DockingWindowManager implements PropertyChangeListener, Placeholder
 	 */
 	public ActionContext getDefaultActionContext(Class<? extends ActionContext> contextType) {
 		ActionContextProvider actionContextProvider = defaultContextProviderMap.get(contextType);
-		if (actionContextProvider != null) {
-			return actionContextProvider.getActionContext(null);
+		if (actionContextProvider == null) {
+			return null;
 		}
-		return null;
+
+		ActionContext context = actionContextProvider.getActionContext(null);
+		if (context != null) {
+			context.setContextProvider(actionContextProvider);
+		}
+
+		return context;
 	}
 
 	/**
@@ -2532,7 +2558,13 @@ public class DockingWindowManager implements PropertyChangeListener, Placeholder
 			defaultContextProviderMap.entrySet();
 
 		for (Entry<Class<? extends ActionContext>, ActionContextProvider> entry : entrySet) {
-			contextMap.put(entry.getKey(), entry.getValue().getActionContext(null));
+			Class<? extends ActionContext> clazz = entry.getKey();
+			ActionContextProvider provider = entry.getValue();
+			ActionContext context = provider.getActionContext(null);
+			if (context != null) {
+				context.setContextProvider(provider);
+			}
+			contextMap.put(clazz, context);
 		}
 		return contextMap;
 	}
@@ -2549,8 +2581,11 @@ public class DockingWindowManager implements PropertyChangeListener, Placeholder
 	public ActionContext createActionContext(DockingActionIf action) {
 		ComponentProvider provider = getActiveComponentProvider();
 		ActionContext context = provider == null ? null : provider.getActionContext(null);
-		if (context != null && action.isValidContext(context)) {
-			return context;
+		if (context != null) {
+			context.setContextProvider(provider);
+			if (action.isValidContext(context)) {
+				return context;
+			}
 		}
 
 		// Some actions work on a non-active, default component provider. See if this action
@@ -2574,10 +2609,16 @@ public class DockingWindowManager implements PropertyChangeListener, Placeholder
 
 	private ActionContext getDefaultContext(Class<? extends ActionContext> contextType) {
 		ActionContextProvider contextProvider = defaultContextProviderMap.get(contextType);
-		if (contextProvider != null) {
-			return contextProvider.getActionContext(null);
+		if (contextProvider == null) {
+			return null;
 		}
-		return null;
+
+		ActionContext context = contextProvider.getActionContext(null);
+		if (context != null) {
+			context.setContextProvider(contextProvider);
+		}
+
+		return context;
 	}
 
 	/**

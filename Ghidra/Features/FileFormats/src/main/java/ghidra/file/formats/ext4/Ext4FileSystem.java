@@ -22,6 +22,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.BitSet;
 import java.util.Date;
+import java.util.HexFormat;
 
 import org.apache.commons.io.FilenameUtils;
 
@@ -31,7 +32,6 @@ import ghidra.formats.gfilesystem.annotations.FileSystemInfo;
 import ghidra.formats.gfilesystem.fileinfo.FileAttributes;
 import ghidra.formats.gfilesystem.fileinfo.FileType;
 import ghidra.util.Msg;
-import ghidra.util.NumericUtilities;
 import ghidra.util.exception.CancelledException;
 import ghidra.util.task.TaskMonitor;
 
@@ -39,6 +39,8 @@ import ghidra.util.task.TaskMonitor;
 public class Ext4FileSystem extends AbstractFileSystem<Ext4File> {
 
 	public static final Charset EXT4_DEFAULT_CHARSET = StandardCharsets.UTF_8;
+
+	private static final int MAX_SANE_INODE_COUNT = 30_000_000; // should handle 500gb disk images  
 
 	private int blockSize;
 	private ByteProvider provider;
@@ -56,26 +58,19 @@ public class Ext4FileSystem extends AbstractFileSystem<Ext4File> {
 		reader.setPointerIndex(Ext4Constants.SUPER_BLOCK_START);
 		this.superBlock = new Ext4SuperBlock(reader);
 		this.volumeName = superBlock.getVolumeName();
-		this.uuid = NumericUtilities.convertBytesToString(superBlock.getS_uuid());
+		this.uuid = HexFormat.of().formatHex(superBlock.getS_uuid());
 
-		long blockCount = superBlock.getS_blocks_count();
-		int s_log_block_size = superBlock.getS_log_block_size();
-		this.blockSize = (int) Math.pow(2, (10 + s_log_block_size));
-
-		int groupSize = blockSize * superBlock.getS_blocks_per_group();
-		if (groupSize <= 0) {
-			throw new IOException("Invalid groupSize: " + groupSize);
-		}
-		int numGroups = (int) (blockCount / superBlock.getS_blocks_per_group());
-		if (blockCount % superBlock.getS_blocks_per_group() != 0) {
-			numGroups++;
+		this.blockSize = superBlock.getBlockSize();
+		long numGroups = superBlock.getNumGroups();
+		if (numGroups > Integer.MAX_VALUE - 1000 /*ensure we can alloc jvm array */) {
+			throw new IOException("Bad numgroups: " + numGroups);
 		}
 
 		int groupDescriptorOffset = blockSize + (superBlock.getS_first_data_block() * blockSize);
 		reader.setPointerIndex(groupDescriptorOffset);
 		monitor.initialize(numGroups);
 		monitor.setMessage("Reading inode tables");
-		Ext4GroupDescriptor[] groupDescriptors = new Ext4GroupDescriptor[numGroups];
+		Ext4GroupDescriptor[] groupDescriptors = new Ext4GroupDescriptor[(int) numGroups];
 		for (int i = 0; i < numGroups; i++) {
 			groupDescriptors[i] = new Ext4GroupDescriptor(reader, superBlock.is64Bit());
 			monitor.increment();
@@ -296,6 +291,10 @@ public class Ext4FileSystem extends AbstractFileSystem<Ext4File> {
 
 	private Ext4Inode[] getInodes(BinaryReader reader, Ext4GroupDescriptor[] groupDescriptors,
 			TaskMonitor monitor) throws IOException, CancelledException {
+
+		if (superBlock.getS_inodes_count() > MAX_SANE_INODE_COUNT) {
+			throw new IOException("Inode number too big: " + superBlock.getS_inodes_count());
+		}
 
 		int inodeCount = superBlock.getS_inodes_count();
 		int inodesPerGroup = superBlock.getS_inodes_per_group();

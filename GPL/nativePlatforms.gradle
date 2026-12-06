@@ -27,7 +27,11 @@ project.ext.PLATFORMS = [
 	[name: "mac_x86_64", os: "osx", arch: "x86_64"],
 	[name: "mac_arm_64", os: "osx", arch: "arm64"],
 	[name: "freebsd_x86_64", os: "freebsd", arch: "x86_64"],
-	[name: "freebsd_arm_64", os: "freebsd", arch: "arm64"]
+	[name: "freebsd_arm_64", os: "freebsd", arch: "arm64"],
+	[name: "freebsd_ppc_64", os: "freebsd", arch: "ppc64"],
+	[name: "freebsd_ppc_64le", os: "freebsd", arch: "ppc64le"],
+	[name: "openbsd_x86_64", os: "openbsd", arch: "x86_64"],
+	[name: "openbsd_arm_64", os: "openbsd", arch: "arm64"]
 ]
 
 /*********************************************************************************
@@ -57,6 +61,9 @@ ext.getCurrentPlatformName = {
 		case ~/FreeBSD.*/:
 			os = "freebsd"
 			break
+		case ~/OpenBSD.*/:
+			os = "openbsd"
+			break
 		default:
 			throw new GradleException("Unrecognized platform operating system: $os")
 	}
@@ -76,6 +83,12 @@ ext.getCurrentPlatformName = {
 		case "aarch64":
 		case "arm64":
 			arch = "arm_64"
+			break
+		case "ppc64":
+			arch = "ppc_64"
+			break
+		case "ppc64le":
+			arch = "ppc_64le"
 			break
 		default:
 			throw new GradleException("Unrecognized platform architecture: $arch" )
@@ -130,6 +143,20 @@ ext.isFreeBSD = { platform_name ->
  *********************************************************************************/
 ext.isCurrentFreeBSD = {
 	return isFreeBSD(getCurrentPlatformName())
+}
+
+/*********************************************************************************
+ * Returns true if the given platform is OpenBSD.
+ *********************************************************************************/
+ext.isOpenBSD = { platform_name ->
+	return platform_name.startsWith("openbsd")
+}
+
+/*********************************************************************************
+ * Returns true if the current platform is OpenBSD.
+ *********************************************************************************/
+ext.isCurrentOpenBSD = {
+	return isOpenBSD(getCurrentPlatformName())
 }
 
 /*********************************************************************************

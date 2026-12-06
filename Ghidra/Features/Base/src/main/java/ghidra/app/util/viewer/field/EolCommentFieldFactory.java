@@ -17,8 +17,9 @@ package ghidra.app.util.viewer.field;
 
 import java.awt.Color;
 import java.math.BigInteger;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.*;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import docking.widgets.fieldpanel.field.*;
 import docking.widgets.fieldpanel.support.*;
@@ -26,6 +27,7 @@ import generic.theme.GThemeDefaults.Colors.Palette;
 import ghidra.app.util.*;
 import ghidra.app.util.viewer.field.ListingColors.CommentColors;
 import ghidra.app.util.viewer.format.FieldFormatModel;
+import ghidra.app.util.viewer.listingpanel.ListingModel;
 import ghidra.app.util.viewer.options.OptionsGui;
 import ghidra.app.util.viewer.proxy.ProxyObj;
 import ghidra.framework.options.*;
@@ -33,13 +35,16 @@ import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.*;
 import ghidra.program.util.*;
 import ghidra.util.HelpLocation;
+import ghidra.util.StringUtilities;
 import ghidra.util.bean.field.AnnotatedTextFieldElement;
 import ghidra.util.exception.AssertException;
+import utility.function.Dummy;
 
 /**
  * Generates End of line comment Fields.
  */
 public class EolCommentFieldFactory extends FieldFactory {
+
 	public static final String FIELD_NAME = "EOL Comment";
 	private static final String GROUP_TITLE = "EOL Comments Field";
 	private static final String SEMICOLON_PREFIX = "; ";
@@ -55,6 +60,7 @@ public class EolCommentFieldFactory extends FieldFactory {
 	public static final String EXTRA_COMMENT_KEY =
 		GROUP_TITLE + Options.DELIMITER + "Auto Comments";
 
+	private static final String ELLIPSIS = "...";
 	public static final Color DEFAULT_COLOR = Palette.BLUE;
 
 	private boolean isWordWrap;
@@ -236,6 +242,7 @@ public class EolCommentFieldFactory extends FieldFactory {
 		if (!enabled || !(obj instanceof CodeUnit)) {
 			return null;
 		}
+
 		CodeUnit cu = (CodeUnit) obj;
 		Program program = cu.getProgram();
 
@@ -244,67 +251,128 @@ public class EolCommentFieldFactory extends FieldFactory {
 		// comments if open.  If this was allowed, then the comment would appear
 		// on the outside data container and on the 1st internal member
 		//
-		if (cu instanceof Data) {
-			Data data = (Data) cu;
-			if (data.getNumComponents() > 0) {
-				boolean isOpen = proxy.getListingLayoutModel().isOpen((Data) proxy.getObject());
-				if (isOpen) {
-					return null; // avoid double showing
-				}
-			}
+		if (isOpenData(cu, proxy)) {
+			return null;
 		}
 
 		EolComments comments = new EolComments(cu, codeUnitFormatOptions.followReferencedPointers(),
 			maxDisplayLines, extraCommentsOption);
 
 		// This Code Unit's End of Line Comment
-		List<FieldElement> elementList = new ArrayList<>();
+		List<FieldElement> allElements = new ArrayList<>();
 		AttributedString prefix = createPrefix(CommentStyle.EOL);
 		List<String> eols = comments.getEOLComments();
-		List<FieldElement> eolElements = convertToFieldElements(program, eols, prefix, 0);
-		elementList.addAll(eolElements);
+		List<FieldElement> eolElements = convertToFieldElements(program, eols, prefix, 0, true);
+		allElements.addAll(eolElements);
+
+		/*
+		 	 This section describes the various EOL comment types that may appear.  The user can 
+		 	 toggle which types are enabled.  The comments are displayed in the order listed below.
+		 	 
+		 	 EOL Types:
+		 	 
+		 	 	- EOL			- user end of line comment
+		 	 	
+		 	 	- Repeatable 	- user repeatable source comment *at the code unit* 
+		 	 	- Ref Repeatable- for every reference *from a code unit*, show the target: 
+		 	 					  	- address repeatable, 
+		 	 					  	- function repeatable, 
+		 	 					  	- code unit repeatable  
+		 	 					  	
+		 	 	- Auto			- fabricated reference preview: 
+		 	 						- function, 
+		 	 						- indirect data pointer, 
+		 	 						- direct data access preview
+		 	 					*depending on the options, this typically do not appear when 
+		 	 					 repeatable comments exist
+		 	 					 
+		 	 	- Offcut 		- comments at addresses inside of a code unit
+		 */
 
 		if (comments.isShowingRepeatables()) {
 			prefix = createPrefix(CommentStyle.REPEATABLE);
-			int row = getNextRow(elementList);
+			int row = getNextRow(allElements);
 			List<String> repeatables = comments.getRepeatableComments();
-			List<FieldElement> elements = convertToFieldElements(program, repeatables, prefix, row);
-			elementList.addAll(elements);
+			List<FieldElement> elements =
+				convertToFieldElements(program, repeatables, prefix, row, true);
+			allElements.addAll(elements);
 		}
 
 		if (comments.isShowingRefRepeatables()) {
-			prefix = createPrefix(CommentStyle.REF_REPEATABLE);
+
+			AttributedString refPrefix = createPrefix(CommentStyle.REF_REPEATABLE);
 			List<RefRepeatComment> refRepeatables = comments.getReferencedRepeatableComments();
 			for (RefRepeatComment comment : refRepeatables) {
-				int row = getNextRow(elementList);
+
+				int row = getNextRow(allElements);
 				String[] lines = comment.getCommentLines();
+				Address refAddress = comment.getAddress();
+				List<String> linesList = Arrays.asList(lines);
+
+				Consumer<List<FieldElement>> decorator = elements -> {
+					prependRefAddress(program, refPrefix, refAddress, elements);
+				};
+
 				List<FieldElement> elements =
-					convertToRefFieldElements(lines, program, prefix, comment.getAddress(), row);
-				elementList.addAll(elements);
+					convertToFieldElements(program, linesList, decorator, prefix, row, true);
+				allElements.addAll(elements);
 			}
 		}
 
 		if (comments.isShowingAutoComments()) {
 			prefix = createPrefix(CommentStyle.AUTO);
-			int row = getNextRow(elementList);
+			int row = getNextRow(allElements);
 			List<String> autos = comments.getAutomaticComment();
-			List<FieldElement> elements = convertToFieldElements(program, autos, prefix, row);
-			elementList.addAll(elements);
+
+			// Note: we pass 'false' for allowing annotations so that the user will see the raw data
+			// and not an interpreted annotation.
+			List<FieldElement> elements =
+				convertToFieldElements(program, autos, prefix, row, false);
+			allElements.addAll(elements);
 		}
 
 		if (comments.isShowingOffcutComments()) {
 			prefix = createPrefix(CommentStyle.OFFCUT);
-			int row = getNextRow(elementList);
+			int row = getNextRow(allElements);
 			List<String> offcuts = comments.getOffcutEolComments();
-			List<FieldElement> elements = convertToFieldElements(program, offcuts, prefix, row);
-			elementList.addAll(elements);
+			List<FieldElement> elements =
+				convertToFieldElements(program, offcuts, prefix, row, true);
+			allElements.addAll(elements);
 		}
 
-		if (elementList.isEmpty()) {
+		if (allElements.isEmpty()) {
 			return null;
 		}
-		return ListingTextField.createMultilineTextField(this, proxy, elementList, x, width,
-			maxDisplayLines, hlProvider);
+
+		int maxLines = maxDisplayLines;
+		boolean isTruncated = comments.isTruncated();
+		if (isTruncated) {
+			// add a visual signal that not all comment lines are shown
+			AttributedString prototype = prefix;
+			int row = maxDisplayLines;
+			FieldElement element = createCommentField(ELLIPSIS, prototype, program, row, false);
+			allElements.add(element);
+			maxLines++;
+		}
+
+		// This code is taken from ListingTextField.createMultilineTextField()
+		ListingFieldHighlightFactoryAdapter hlFactory =
+			new ListingFieldHighlightFactoryAdapter(hlProvider);
+		TextField field =
+			new VerticalLayoutTextField(allElements, x, width, maxLines, hlFactory);
+		return new EolCommentListingTextField(proxy, field, hlFactory, cu, isTruncated);
+	}
+
+	private boolean isOpenData(CodeUnit cu, ProxyObj<?> proxy) {
+		if (cu instanceof Data data) {
+			if (data.getNumComponents() > 0) {
+				ListingModel listingModel = proxy.getListingLayoutModel();
+				if (listingModel.isOpen(data)) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	private AttributedString createPrefix(CommentStyle commentStyle) {
@@ -349,7 +417,15 @@ public class EolCommentFieldFactory extends FieldFactory {
 	}
 
 	private List<FieldElement> convertToFieldElements(Program program, List<String> comments,
-			AttributedString prefix, int row) {
+			AttributedString prefix, int row, boolean allowAnnotations) {
+
+		Consumer<List<FieldElement>> decorator = Dummy.consumer(); // no decorations by default 
+		return convertToFieldElements(program, comments, decorator, prefix, row, allowAnnotations);
+	}
+
+	private List<FieldElement> convertToFieldElements(Program program, List<String> comments,
+			Consumer<List<FieldElement>> decorator, AttributedString prefix, int row,
+			boolean allowAnnotations) {
 
 		List<FieldElement> fieldElements = new ArrayList<>();
 		if (comments.isEmpty()) {
@@ -357,10 +433,14 @@ public class EolCommentFieldFactory extends FieldFactory {
 		}
 
 		for (int commentRow = 0; commentRow < comments.size(); commentRow++) {
-			int offsetRow = row + commentRow;
-			fieldElements.add(CommentUtils.parseTextForAnnotations(comments.get(commentRow),
-				program, prefix, offsetRow));
+			int encodedRow = row + commentRow;
+			String commentText = comments.get(commentRow);
+			FieldElement element =
+				createCommentField(commentText, prefix, program, encodedRow, allowAnnotations);
+			fieldElements.add(element);
 		}
+
+		decorator.accept(fieldElements);
 
 		if (isWordWrap) {
 			int lineWidth = showSemicolon ? width - prefix.getStringWidth() : width;
@@ -381,57 +461,43 @@ public class EolCommentFieldFactory extends FieldFactory {
 		return fieldElements;
 	}
 
-	private List<FieldElement> convertToRefFieldElements(String[] comments, Program program,
-			AttributedString currentPrefixString, Address refAddress, int nextRow) {
+	private FieldElement createCommentField(String commentText, AttributedString prototype,
+			Program program, int row, boolean allowAnnotations) {
 
-		int numCommentLines = comments.length;
-		List<FieldElement> fieldElements = new ArrayList<>();
-		if (numCommentLines == 0) {
-			return fieldElements;
-		}
-		for (int rowIndex = 0; rowIndex < numCommentLines; rowIndex++) {
-			int encodedRow = nextRow + rowIndex;
-			fieldElements.add(CommentUtils.parseTextForAnnotations(comments[rowIndex], program,
-				currentPrefixString, encodedRow));
-		}
-		if (prependRefAddress) {
-			FieldElement commentElement = fieldElements.get(0);
-			// Address
-			String refAddrComment = "{@address " + refAddress.toString() + "}";
-			RowColLocation startRowCol = commentElement.getDataLocationForCharacterIndex(0);
-			int encodedRow = startRowCol.row();
-			int encodedCol = startRowCol.col();
-			Annotation annotation = new Annotation(refAddrComment, program);
-			FieldElement addressElement =
-				new AnnotatedTextFieldElement(annotation, currentPrefixString, program, encodedRow,
-					encodedCol);
-
-			// Space character
-			AttributedString spaceStr = new AttributedString(" ", currentPrefixString.getColor(0),
-				currentPrefixString.getFontMetrics(0), false, null);
-			FieldElement spacerElement = new TextFieldElement(spaceStr, encodedRow, encodedCol);
-			fieldElements.add(new CompositeFieldElement(
-				new FieldElement[] { addressElement, spacerElement, commentElement }));
+		if (allowAnnotations) {
+			return CommentUtils.parseTextForAnnotations(commentText, program, prototype, row);
 		}
 
-		if (isWordWrap) {
-			int lineWidth = showSemicolon ? width - currentPrefixString.getStringWidth() : width;
-			fieldElements = FieldUtils.wrap(fieldElements, lineWidth);
+		String text = StringUtilities.convertTabsToSpaces(commentText);
+		AttributedString as = new AttributedString(text, prototype.getColor(0),
+			prototype.getFontMetrics(0), false, null);
+		return new TextFieldElement(as, row, 0);
+	}
+
+	private void prependRefAddress(Program program, AttributedString prefix, Address refAddress,
+			List<FieldElement> fieldElements) {
+
+		if (!prependRefAddress) {
+			return;
 		}
 
-		if (showSemicolon) {
-			for (int i = 0; i < fieldElements.size(); i++) {
-				RowColLocation startRowCol =
-					fieldElements.get(i).getDataLocationForCharacterIndex(0);
-				int encodedRow = startRowCol.row();
-				int encodedCol = startRowCol.col();
-				FieldElement prefixFieldElement =
-					new TextFieldElement(currentPrefixString, encodedRow, encodedCol);
-				fieldElements.set(i, new CompositeFieldElement(
-					new FieldElement[] { prefixFieldElement, fieldElements.get(i) }));
-			}
-		}
-		return fieldElements;
+		FieldElement commentElement = fieldElements.get(0);
+
+		// Address
+		String refAddrComment = "{@address " + refAddress.toString() + "}";
+		RowColLocation startRowCol = commentElement.getDataLocationForCharacterIndex(0);
+		int encodedRow = startRowCol.row();
+		int encodedCol = startRowCol.col();
+		Annotation annotation = new Annotation(refAddrComment);
+		FieldElement addressElement =
+			new AnnotatedTextFieldElement(annotation, prefix, program, encodedRow, encodedCol);
+
+		// Space character
+		AttributedString spaceStr = new AttributedString(" ", prefix.getColor(0),
+			prefix.getFontMetrics(0), false, null);
+		FieldElement spacerElement = new TextFieldElement(spaceStr, encodedRow, encodedCol);
+		fieldElements.set(0, new CompositeFieldElement(
+			new FieldElement[] { addressElement, spacerElement, commentElement }));
 	}
 
 	/**
@@ -446,11 +512,28 @@ public class EolCommentFieldFactory extends FieldFactory {
 		if (!(obj instanceof CodeUnit)) {
 			return null;
 		}
+
 		CodeUnit cu = (CodeUnit) obj;
-		EolComments displayableEol = new EolComments(cu,
+		EolComments comments = new EolComments(cu,
 			codeUnitFormatOptions.followReferencedPointers(), maxDisplayLines, extraCommentsOption);
 
-		// Hold position in connected tool if navigating within semicolon.
+		if (comments.isTruncated()) {
+			if (screenRow == maxDisplayLines) { // on the '...' line
+				Program program = cu.getProgram();
+				Address addr = cu.getMinAddress();
+				int[] cpath = null;
+				if (cu instanceof Data data) {
+					cpath = data.getComponentPath();
+				}
+				List<String> allComments = comments.getComments();
+				String[] asArray = allComments.toArray(String[]::new);
+				return new EolCommentFieldLocation(program, addr, cpath, asArray, screenRow,
+					screenColumn, screenRow);
+			}
+		}
+
+		// Hold position in connected tool if navigating within semicolon.  This allows other tools
+		// not showing the prefix to track correctly.
 		int numLeadColumns = 0;
 		if (showSemicolon) {
 			numLeadColumns += SEMICOLON_PREFIX.length();
@@ -464,7 +547,7 @@ public class EolCommentFieldFactory extends FieldFactory {
 		int eolRow = rowCol.row();
 		int eolColumn = rowCol.col();
 
-		return displayableEol.getLocation(eolRow, eolColumn);
+		return comments.getLocation(eolRow, eolColumn);
 	}
 
 	@Override
@@ -483,16 +566,47 @@ public class EolCommentFieldFactory extends FieldFactory {
 			return null;
 		}
 
-		EolComments displayableEol = new EolComments((CodeUnit) obj,
-			codeUnitFormatOptions.followReferencedPointers(), maxDisplayLines, extraCommentsOption);
-
 		ListingTextField btf = (ListingTextField) bf;
-		RowColLocation eolRowCol = displayableEol.getRowCol((CommentFieldLocation) loc);
-		RowColLocation rcl = btf.dataToScreenLocation(eolRowCol.row(), eolRowCol.col());
 		if (!hasSamePath(bf, loc)) {
 			return null;
 		}
-		return new FieldLocation(index, fieldNum, rcl.row(), rcl.col());
+
+		EolComments comments = new EolComments((CodeUnit) obj,
+			codeUnitFormatOptions.followReferencedPointers(), maxDisplayLines, extraCommentsOption);
+
+		if (comments.isTruncated()) {
+			int row = loc.getRow();
+			if (row >= maxDisplayLines) { // on the '...' line
+				int col = loc.getCharOffset();
+				col = Math.min(3, col); // cap at the length of '...' to keep the cursor on our row
+				return new FieldLocation(index, fieldNum, maxDisplayLines, col);
+			}
+		}
+
+		RowColLocation eolRowCol = comments.getRowCol((CommentFieldLocation) loc);
+		int row = eolRowCol.row();
+		int col = eolRowCol.col();
+		RowColLocation screenRowCol = btf.dataToScreenLocation(row, col);
+
+		if (screenRowCol instanceof DefaultRowColLocation) {
+			// This means that we do not have a valid character location for the given row and col.
+			// With connected tools, if the source of the event has less rows than we do, and the 
+			// user is on the '...' row, then this can happen. Just create a location that is 
+			// reasonable for our row configuration.  Assume that we do not have wrapping rows.
+			int locRow = loc.getRow();
+			if (locRow < maxDisplayLines) {
+				int screenCol = 0;
+				return new FieldLocation(index, fieldNum, locRow, screenCol);
+			}
+		}
+
+		int screenRow = screenRowCol.row();
+		int screenCol = screenRowCol.col();
+		if (screenRowCol.isHidden()) { // clipped location
+			screenCol = btf.getNumCols(screenRow) - 1; // -1 for zero based indexing
+		}
+
+		return new FieldLocation(index, fieldNum, screenRow, screenCol);
 	}
 
 	@Override
@@ -512,23 +626,45 @@ public class EolCommentFieldFactory extends FieldFactory {
 			newFieldOptions);
 	}
 
-	/**
-	 * Convert the array of comments to a single string and use the given
-	 * separatorChar as the delimiter.
-	 *
-	 * @param comments array of comments to convert
-	 * @param separatorChar character to insert after each element in the comment array
-	 * @return the converted string
-	 */
-	public static String getSingleString(String[] comments, char separatorChar) {
-		if (comments.length == 0) {
-			return null;
-		}
-		StringBuffer buf = new StringBuffer(comments[0]);
+//=================================================================================================
+// Inner Classes
+//=================================================================================================
 
-		for (int i = 1; i < comments.length; i++) {
-			buf.append(separatorChar + comments[i]);
+	/*
+	 	We create our own text field to control isClipped() so that hovers in the listing will work
+	 	for truncated text as well as clipped text.
+	 */
+	private class EolCommentListingTextField extends ListingTextField {
+
+		// vertically clipped
+		private boolean isTruncated;
+		private CodeUnit cu;
+
+		public EolCommentListingTextField(ProxyObj<?> proxy, TextField field,
+				ListingFieldHighlightFactoryAdapter hlFactory, CodeUnit cu, boolean isTruncated) {
+			super(EolCommentFieldFactory.this, proxy, field, hlFactory);
+			this.cu = cu;
+			this.isTruncated = isTruncated;
 		}
-		return buf.toString();
+
+		@Override
+		public boolean isClipped() {
+			return isTruncated || super.isClipped();
+		}
+
+		@Override
+		public String getFullTextWithLineSeparators() {
+
+			if (isTruncated) {
+				int allLines = 100; // limit to something reasonable for a tooltip
+				EolComments comments =
+					new EolComments(cu, codeUnitFormatOptions.followReferencedPointers(),
+						allLines, extraCommentsOption);
+				List<String> allComments = comments.getComments();
+				return allComments.stream().collect(Collectors.joining("\n"));
+			}
+			return super.getFullTextWithLineSeparators();
+		}
 	}
+
 }

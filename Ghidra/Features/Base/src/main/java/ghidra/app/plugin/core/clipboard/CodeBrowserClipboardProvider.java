@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.net.URL;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.stream.Collectors;
 
 import javax.swing.event.ChangeEvent;
 import javax.swing.event.ChangeListener;
@@ -64,7 +65,6 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 		implements ClipboardContentProviderService, OptionsChangeListener {
 
 	protected static final PaintContext PAINT_CONTEXT = new PaintContext();
-	private static int[] COMMENT_TYPESx = CommentTypes.getTypes();
 
 	public static final ClipboardType ADDRESS_TEXT_TYPE =
 		new ClipboardType(DataFlavor.stringFlavor, "Address");
@@ -80,6 +80,8 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 		new ClipboardType(DataFlavor.stringFlavor, "Memory Block Offset");
 	public static final ClipboardType CODE_TEXT_TYPE =
 		new ClipboardType(DataFlavor.stringFlavor, "Formatted Code");
+	public static final ClipboardType CODE_ASM_TYPE =
+		new ClipboardType(DataFlavor.stringFlavor, "Assembly Code");
 	public static final ClipboardType LABELS_COMMENTS_TYPE =
 		new ClipboardType(CodeUnitInfoTransferable.localDataTypeFlavor, "Labels and Comments");
 	public static final ClipboardType LABELS_TYPE =
@@ -102,6 +104,7 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 		List<ClipboardType> list = new LinkedList<>();
 
 		list.add(CODE_TEXT_TYPE);
+		list.add(CODE_ASM_TYPE);
 		list.add(LABELS_COMMENTS_TYPE);
 		list.add(LABELS_TYPE);
 		list.add(COMMENTS_TYPE);
@@ -176,29 +179,25 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 	public boolean paste(Transferable pasteData) {
 		try {
 			DataFlavor[] flavors = pasteData.getTransferDataFlavors();
-			for (DataFlavor element : flavors) {
-				if (element.equals(LABELS_COMMENTS_TYPE.getFlavor())) {
+			for (DataFlavor flavor : flavors) {
+				if (flavor.equals(LABELS_COMMENTS_TYPE.getFlavor())) {
 					return pasteLabelsComments(pasteData, true, true);
 				}
-				else if (element.equals(LABELS_TYPE.getFlavor())) {
+				else if (flavor.equals(LABELS_TYPE.getFlavor())) {
 					return pasteLabelsComments(pasteData, true, false);
 				}
-				else if (element.equals(COMMENTS_TYPE.getFlavor())) {
+				else if (flavor.equals(COMMENTS_TYPE.getFlavor())) {
 					return pasteLabelsComments(pasteData, false, true);
 				}
-				else if (element.equals(LabelStringTransferable.labelStringFlavor)) {
+				else if (flavor.equals(LabelStringTransferable.labelStringFlavor)) {
 					return pasteLabelString(pasteData);
 				}
-				else if (element.equals(NonLabelStringTransferable.nonLabelStringFlavor)) {
+				else if (flavor.equals(NonLabelStringTransferable.nonLabelStringFlavor)) {
 					return pasteNonLabelString(pasteData);
 				}
 			}
 
-			if (super.pasteBytes(pasteData)) {
-				return true;
-			}
-
-			tool.setStatusInfo("Paste failed: unsupported data type", true);
+			return super.pasteBytes(pasteData);
 		}
 		catch (Exception e) {
 			String msg = e.getMessage();
@@ -233,12 +232,22 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 		if (domainFile == null) {
 			return null;
 		}
-		if (domainFile.getLocalProjectURL(null) != null) {
-			return GHIDRA_LOCAL_URL_TYPE;
+
+		try {
+			if (domainFile.getLocalProjectURL(null) != null) {
+				return GHIDRA_LOCAL_URL_TYPE;
+			}
 		}
+		catch (IllegalArgumentException e) {
+			// this can happen if the filename has characters the GhidraURL doesn't like
+			Msg.debug(this, "Can't create GhidraURL for " + domainFile.getName());
+			return null;
+		}
+
 		if (domainFile.getSharedProjectURL(null) != null) {
 			return GHIDRA_SHARED_URL_TYPE;
 		}
+
 		return null;
 	}
 
@@ -265,6 +274,9 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 		}
 		else if (copyType == CODE_TEXT_TYPE) {
 			return copyCode(monitor);
+		}
+		else if (copyType == CODE_ASM_TYPE) {
+			return copyAssembly(monitor);
 		}
 		else if (copyType == LABELS_COMMENTS_TYPE) {
 			return copyLabelsComments(true, true, monitor);
@@ -341,7 +353,8 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 		else if (currentLocation instanceof CommentFieldLocation) {
 			CommentFieldLocation commentFieldLocation = (CommentFieldLocation) currentLocation;
 			String[] comment = commentFieldLocation.getComment();
-			return new NonLabelStringTransferable(comment);
+			String text = Arrays.stream(comment).collect(Collectors.joining("\n"));
+			return new NonLabelStringTransferable(text);
 		}
 		else if (currentLocation instanceof BytesFieldLocation) {
 			// bytes are special--let them get copied and pasted as normal
@@ -493,6 +506,7 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 	protected Transferable copyCode(TaskMonitor monitor) {
 
 		AddressSetView addressSet = getSelectedAddresses();
+
 		ListingModel listingModel = getListingModel();
 		TextLayoutGraphics g = new TextLayoutGraphics();
 		LayoutBackgroundColorManager colorMap =
@@ -521,6 +535,18 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 		return createStringTransferable(g.getBuffer());
 	}
 
+	protected Transferable copyAssembly(TaskMonitor monitor) {
+		AddressSetView addressSet = getSelectedAddresses();
+		StringBuilder builder = new StringBuilder();
+
+		for (Instruction ins : currentProgram.getListing().getInstructions(addressSet, true)) {
+			builder.append(ins.toString());
+			builder.append("\n");
+		}
+
+		return createStringTransferable(builder.toString());
+	}
+
 	private Transferable copyByteString(Address address) {
 		AddressSet set = new AddressSet(address);
 		return createStringTransferable(copyBytesAsString(set, false, TaskMonitor.DUMMY));
@@ -537,6 +563,7 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 
 	/**
 	 * Gets the Local GhidraURL to the currentLocation within the currentProgram.
+	 * 
 	 * @return string transferable GhidraURL type.
 	 */
 	private Transferable copyLocalGhidraURL() {
@@ -547,6 +574,7 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 
 	/**
 	 * Gets the Shared GhidraURL to the currentLocation within the currentProgram.
+	 * 
 	 * @return string transferable GhidraURL type.
 	 */
 	private Transferable copySharedGhidraURL() {
@@ -929,6 +957,15 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 		return false;
 	}
 
+	@Override
+	public void optionsChanged(ToolOptions options, String optionName, Object oldValue,
+			Object newValue) throws OptionsVetoException {
+		if (optionName.equals(ClipboardPlugin.REMOVE_QUOTES_OPTION)) {
+			includeQuotesForStringData =
+				!options.getBoolean(ClipboardPlugin.REMOVE_QUOTES_OPTION, false);
+		}
+	}
+
 //==================================================================================================
 // Unsupported Operations
 //==================================================================================================
@@ -987,21 +1024,6 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 		private final DataFlavor[] flavors = { nonLabelStringFlavor, DataFlavor.stringFlavor };
 		private final List<DataFlavor> flavorList = Arrays.asList(flavors);
 
-		NonLabelStringTransferable(String[] text) {
-			super(combine(text));
-		}
-
-		private static String combine(String[] text) {
-			StringBuilder buildy = new StringBuilder();
-			for (String string : text) {
-				if (buildy.length() > 0) {
-					buildy.append('\n');
-				}
-				buildy.append(string);
-			}
-			return buildy.toString();
-		}
-
 		NonLabelStringTransferable(String text) {
 			super(text);
 		}
@@ -1026,15 +1048,6 @@ public class CodeBrowserClipboardProvider extends ByteCopier
 		@Override
 		public boolean isDataFlavorSupported(DataFlavor flavor) {
 			return flavorList.contains(flavor);
-		}
-	}
-
-	@Override
-	public void optionsChanged(ToolOptions options, String optionName, Object oldValue,
-			Object newValue) throws OptionsVetoException {
-		if (optionName.equals(ClipboardPlugin.REMOVE_QUOTES_OPTION)) {
-			includeQuotesForStringData =
-				!options.getBoolean(ClipboardPlugin.REMOVE_QUOTES_OPTION, false);
 		}
 	}
 }

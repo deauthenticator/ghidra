@@ -4,9 +4,9 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *      http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -23,6 +23,8 @@ import java.util.Map.Entry;
 import java.util.function.Predicate;
 
 import javax.swing.event.ChangeListener;
+
+import org.apache.commons.lang3.mutable.MutableInt;
 
 import docking.widgets.fieldpanel.field.*;
 import docking.widgets.fieldpanel.support.*;
@@ -41,6 +43,7 @@ import ghidra.program.model.symbol.*;
 import ghidra.program.util.ProgramLocation;
 import ghidra.program.util.XRefFieldLocation;
 import ghidra.util.HelpLocation;
+import ghidra.util.datastruct.Counter;
 import ghidra.util.exception.AssertException;
 import util.CollectionUtils;
 
@@ -119,8 +122,7 @@ public class XRefFieldFactory extends FieldFactory {
 	 * @param fieldOptions the Options for field specific properties.
 	 */
 	protected XRefFieldFactory(String name, FieldFormatModel model,
-			ListingHighlightProvider hlProvider,
-			Options displayOptions, ToolOptions fieldOptions) {
+			ListingHighlightProvider hlProvider, Options displayOptions, ToolOptions fieldOptions) {
 		super(name, model, hlProvider, displayOptions, fieldOptions);
 
 		HelpLocation hl = new HelpLocation("CodeBrowserPlugin", "XREFs_Field");
@@ -170,8 +172,7 @@ public class XRefFieldFactory extends FieldFactory {
 
 		if (!(customOption instanceof NamespaceWrappedOption)) {
 			throw new AssertException("Someone set an option for " + NAMESPACE_OPTIONS_KEY +
-				" that is not the expected " +
-				NamespaceWrappedOption.class.getName() + " type.");
+				" that is not the expected " + NamespaceWrappedOption.class.getName() + " type.");
 		}
 
 		NamespaceWrappedOption namespaceOption = (NamespaceWrappedOption) customOption;
@@ -230,14 +231,14 @@ public class XRefFieldFactory extends FieldFactory {
 			return null;
 		}
 
-		if (!(obj instanceof CodeUnit)) {
+		if (!(obj instanceof CodeUnit cu)) {
 			return null;
 		}
 
-		CodeUnit cu = (CodeUnit) obj;
-		List<Reference> xrefs = XReferenceUtils.getXReferences(cu, maxXRefs + 1);
+		Counter fullCount = new Counter();
+		List<Reference> xrefs = XReferenceUtils.getXReferences(cu, maxXRefs, fullCount);
 		int maxOffcuts = Math.max(0, maxXRefs - xrefs.size());
-		List<Reference> offcuts = XReferenceUtils.getOffcutXReferences(cu, maxOffcuts);
+		List<Reference> offcuts = XReferenceUtils.getOffcutXReferences(cu, maxOffcuts, fullCount);
 		if (sortChoice == SORT_CHOICE.Address) {
 			xrefs.sort(null);
 			offcuts.sort(null);
@@ -248,9 +249,9 @@ public class XRefFieldFactory extends FieldFactory {
 		}
 
 		if (groupByFunction) {
-			return getFieldByFunction(proxy, varWidth, xrefs, offcuts);
+			return getFieldByFunction(proxy, varWidth, xrefs, offcuts, fullCount);
 		}
-		return getFieldByAddress(proxy, varWidth, xrefs, offcuts);
+		return getFieldByAddress(proxy, varWidth, xrefs, offcuts, fullCount);
 	}
 
 	/*
@@ -281,9 +282,9 @@ public class XRefFieldFactory extends FieldFactory {
 									
 	*/
 	private ListingField getFieldByFunction(ProxyObj<?> proxy, int varWidth, List<Reference> xrefs,
-			List<Reference> offcuts) {
+			List<Reference> offcuts, MutableInt fullCount) {
 
-		int totalXrefs = xrefs.size() + offcuts.size();
+		int totalXrefs = fullCount.intValue();
 		if (totalXrefs == 0) {
 			return null;
 		}
@@ -326,9 +327,9 @@ public class XRefFieldFactory extends FieldFactory {
 			xrefsByFunction, isOffcut, varWidth, hlFactory);
 
 		//
-		// TODO maxXRefs makes sense when simply displaying xrefs.  What does max mean when
-		//      binning xrefs by function.  Currently, we use the max as the max row count, but
-		//      this may need to be changed and it may require a new tool option.
+		// Note: maxXRefs makes sense when simply displaying xrefs.  What does max mean when
+		//       binning xrefs by function.  Currently, we use the max as the max row count, but
+		//       this may need to be changed and it may require a new tool option.
 		//
 
 		int maxLines = maxXRefs;
@@ -479,9 +480,9 @@ public class XRefFieldFactory extends FieldFactory {
 								
 	*/
 	private ListingField getFieldByAddress(ProxyObj<?> proxy, int varWidth, List<Reference> xrefs,
-			List<Reference> offcuts) {
+			List<Reference> offcuts, MutableInt fullCount) {
 
-		int totalXrefs = xrefs.size() + offcuts.size();
+		int totalXrefs = fullCount.intValue();
 		if (totalXrefs == 0) {
 			return null;
 		}
@@ -586,8 +587,11 @@ public class XRefFieldFactory extends FieldFactory {
 
 	protected AttributedString createRefTypeAttributedString(Reference reference,
 			AttributedString referenceString) {
+		RefType refType = reference.getReferenceType();
 		AttributedString fullReferenceString = referenceString;
-		if (reference.getReferenceType().isRead() && reference.getReferenceType().isWrite()) {
+
+		// Handle (RW) special case, not-indirect
+		if (!refType.isIndirect() && refType.isRead() && refType.isWrite()) {
 			AttributedString typeString = new AttributedString("(R", XrefColors.READ, getMetrics());
 			fullReferenceString = new CompositeAttributedString(
 				new AttributedString[] { fullReferenceString, typeString });
@@ -597,13 +601,16 @@ public class XRefFieldFactory extends FieldFactory {
 		}
 
 		Color displayColor = XrefColors.DEFAULT;
-		if (reference.getReferenceType().isRead() || reference.getReferenceType().isIndirect()) {
+		if (refType.isIndirect()) {
+			displayColor = XrefColors.READ; // reference refers to pointer read location
+		}
+		else if (refType.isRead()) {
 			displayColor = XrefColors.READ;
 		}
-		else if (reference.getReferenceType().isWrite()) {
+		else if (refType.isWrite()) {
 			displayColor = XrefColors.WRITE;
 		}
-		else if (reference.getReferenceType().isData()) {
+		else if (refType.isData()) {
 			displayColor = XrefColors.OTHER;
 		}
 
@@ -683,13 +690,19 @@ public class XRefFieldFactory extends FieldFactory {
 			return "(T)";
 		}
 		if (refType instanceof DataRefType) {
-			if (refType.isRead() || refType.isIndirect()) {
+			if (refType.isIndirect()) {
+				return "(R)"; // reference refers to pointer read location
+			}
+			if (refType.isRead()) {
+				if (refType.isWrite()) {
+					return "(RW)"; // relies on special split color rendering
+				}
 				return "(R)";
 			}
-			else if (refType.isWrite()) {
+			if (refType.isWrite()) {
 				return "(W)";
 			}
-			else if (refType.isData()) {
+			if (refType.isData()) {
 				return "(*)";
 			}
 		}
@@ -816,8 +829,7 @@ public class XRefFieldFactory extends FieldFactory {
 	}
 
 	@Override
-	public FieldFactory newInstance(FieldFormatModel formatModel,
-			ListingHighlightProvider provider,
+	public FieldFactory newInstance(FieldFormatModel formatModel, ListingHighlightProvider provider,
 			ToolOptions toolOptions, ToolOptions fieldOptions) {
 		return new XRefFieldFactory(formatModel, provider, toolOptions, fieldOptions);
 	}

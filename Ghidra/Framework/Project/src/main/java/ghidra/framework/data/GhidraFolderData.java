@@ -860,13 +860,14 @@ class GhidraFolderData {
 		GhidraFolderData folderData = folderDataCache.get(folderName);
 		if (folderData == null) {
 			try {
+				fileSystem.testValidName(folderName, false);
 				folderData = new GhidraFolderData(this, folderName);
 				folderDataCache.put(folderName, folderData);
 				if (folderData.mustVisit()) {
 					folderData.refresh(false, true, TaskMonitor.DUMMY);
 				}
 			}
-			catch (IOException e) {
+			catch (InvalidNameException | IllegalArgumentException | IOException e) {
 				// ignore
 			}
 		}
@@ -1037,7 +1038,7 @@ class GhidraFolderData {
 			if (doa.isClosed()) {
 				throw new ClosedException();
 			}
-			if (!doa.lock(null)) {
+			if (!doa.lock("create file")) {
 				throw new IOException("Object is busy and can not be saved");
 			}
 
@@ -1119,6 +1120,8 @@ class GhidraFolderData {
 			if (fileSystem.isReadOnly()) {
 				throw new AssertException("createFile permitted within writeable project only");
 			}
+
+			fileSystem.testValidName(folderName, false);
 
 			checkFolderLinkConflict(folderName);
 
@@ -1505,16 +1508,19 @@ class GhidraFolderData {
 	DomainFile createLinkFile(String ghidraUrl, String linkFilename, LinkHandler<?> lh)
 			throws IOException {
 
-		URL url = new URL(ghidraUrl);
-		if (!GhidraURL.isLocalGhidraURL(ghidraUrl) && !GhidraURL.isServerRepositoryURL(url)) {
+		URL url = GhidraURL.toURL(ghidraUrl);
+		if (!GhidraURL.isLocalURL(ghidraUrl) && !GhidraURL.isServerRepositoryURL(url)) {
 			throw new IllegalArgumentException("Invalid Ghidra URL specified");
+		}
+		if (url.getRef() != null) {
+			throw new IllegalArgumentException("URL must not include #reference");
 		}
 
 		// Force use of unique link-file name
 		String newName = getUniqueName(linkFilename);
 
 		try {
-			lh.createLink(ghidraUrl, fileSystem, getPathname(), newName);
+			lh.createLink(url.toExternalForm(), fileSystem, getPathname(), newName);
 		}
 		catch (InvalidNameException e) {
 			throw new IOException(e); // unexpected
@@ -1566,6 +1572,9 @@ class GhidraFolderData {
 		Path linkParentPath = Paths.get(linkParentPathname);
 		Path relativePath = linkParentPath.relativize(referencedPath);
 		String path = relativePath.toString();
+
+		// When running on Windows path separator may get switched on us.  Be sure to switch back.
+		path = path.replace('\\', '/');
 
 		// Re-apply preserved finalRefElement to relative path
 		if (finalRefElement != null) {

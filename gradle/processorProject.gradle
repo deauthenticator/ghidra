@@ -149,7 +149,7 @@ rootProject.prepDev.dependsOn(writeSleighDevBuild)
  *
  *****************************************************************************************/
 rootProject.assembleDistribution { 
-	into (getZipPath(this.project)  + "/data") {
+	into (rootProject.getZipPath(this.project)  + "/data") {
 		from (rootProject.projectDir.toString() + "/GhidraBuild/BuildFiles/sleighDistBuild.template") {
 	        rename { "build.xml" }
 	    }
@@ -202,7 +202,7 @@ task cleanSleigh  {
 	group = rootProject.GHIDRA_GROUP
 	description = "Removes all the compile sleigh language files (*.sla).   [gradle/processorProject.gradle]\n"
  	doLast {
-		def deleteTree = fileTree(dir: "data/languages", include: "*.sla")
+		def deleteTree = fileTree(dir: "data/languages", include: ["*.sla", "*.sla.lock"])
 		deleteTree.each { File file ->
 			delete file
 		}
@@ -272,7 +272,7 @@ def resolveSleighArg(String arg, boolean useDevPath) {
 	}
 	else {
 		// first path element is the Ghidra directory
-		modulePath =  getZipPath(moduleProject)
+		modulePath =  rootProject.getZipPath(moduleProject)
 	}
 	newArg += modulePath
 	newArg += tail

@@ -19,9 +19,12 @@ import java.awt.Desktop;
 import java.io.*;
 import java.net.URI;
 import java.net.URL;
+import java.nio.channels.Channels;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.FileSystem;
+import java.nio.file.attribute.*;
 import java.text.DecimalFormat;
 import java.text.NumberFormat;
 import java.util.*;
@@ -41,7 +44,7 @@ public final class FileUtilities {
 	private static final ThreadLocal<NumberFormat> SIZE_FORMAT_THREAD_LOCAL =
 		ThreadLocal.withInitial(() -> new DecimalFormat("#,###,###.##"));
 
-	private static final FileFilter ACCEPT_ALL_FILE_FILTER = pathname -> true;
+	private static final FileFilter ACCEPT_ALL_FILE_FILTER = _ -> true;
 
 	private FileUtilities() {
 		// utils class; can't create
@@ -96,10 +99,13 @@ public final class FileUtilities {
 
 	/**
 	 * Return an array of bytes read from the given file.
+	 * 
 	 * @param sourceFile the source file
 	 * @return the bytes
 	 * @throws IOException if the file could not be accessed
+	 * @deprecated Use {@link Files#readAllBytes(Path)} instead
 	 */
+	@Deprecated(forRemoval = true, since = "12.3")
 	public final static byte[] getBytesFromFile(File sourceFile) throws IOException {
 		return getBytesFromFile(new ResourceFile(sourceFile));
 	}
@@ -124,7 +130,10 @@ public final class FileUtilities {
 	 * @param sourceFile the source file
 	 * @return the bytes
 	 * @throws IOException if the file could not be accessed
+	 * @deprecated Use {@link Files#readAllBytes(Path)} instead if a normal File, or 
+	 * {@link InputStream#readAllBytes()} if a ResourceFile.
 	 */
+	@Deprecated(forRemoval = true, since = "12.3")
 	public final static byte[] getBytesFromFile(ResourceFile sourceFile) throws IOException {
 		long fileLen = sourceFile.length();
 		return getBytesFromFile(sourceFile, 0, fileLen);
@@ -136,7 +145,9 @@ public final class FileUtilities {
 	 * @param bytes the array of bytes to write
 	 * @throws FileNotFoundException thrown if the file path is invalid
 	 * @throws IOException thrown if the file can't be written to.
+	 * @deprecated use {@link Files#write(Path, byte[], OpenOption...)} instead
 	 */
+	@Deprecated(since = "12.3", forRemoval = true)
 	public static void writeBytes(File file, byte[] bytes)
 			throws FileNotFoundException, IOException {
 		try (OutputStream os = new FileOutputStream(file)) {
@@ -164,16 +175,13 @@ public final class FileUtilities {
 			throw new IllegalArgumentException(
 				"offset[" + offset + "] and length[" + length + "] must be greater than 0");
 		}
-		byte[] data = new byte[(int) length];
 
 		try (InputStream fis = sourceFile.getInputStream()) {
-			if (fis.skip(offset) != offset) {
-				throw new IOException("Did not skip to the specified offset!");
-			}
-			int n = fis.read(data);
-			if (n != length) {
+			fis.skipNBytes(offset);
+			byte[] data = fis.readNBytes((int) length);
+			if (data.length != length) {
 				throw new IOException("Did not read expected number of bytes! Expected " + length +
-					", but read " + n);
+					", but read " + data.length);
 			}
 			return data;
 		}
@@ -184,7 +192,9 @@ public final class FileUtilities {
 	 * @param is the input stream to read
 	 * @return a byte[] containing the bytes from the stream.
 	 * @throws IOException if an I/O error occurs reading
+	 * @deprecated Use {@link InputStream#readAllBytes()} instead
 	 */
+	@Deprecated(forRemoval = true, since = "12.3")
 	public static byte[] getBytesFromStream(InputStream is) throws IOException {
 		ByteArrayOutputStream baos = new ByteArrayOutputStream();
 		byte[] bytes = new byte[4096];
@@ -202,7 +212,9 @@ public final class FileUtilities {
 	 * @param expectedLength the number of bytes to be read
 	 * @return an array of bytes, that is the expectedLength, that was read from the stream.
 	 * @throws IOException if the "expectedLength" number of bytes can't be read from the input stream.
+	 * @deprecated Use {@link InputStream#readAllBytes()} instead
 	 */
+	@Deprecated(forRemoval = true, since = "12.3")
 	public static byte[] getBytesFromStream(InputStream inputStream, int expectedLength)
 			throws IOException {
 		byte[] buf = new byte[expectedLength];
@@ -226,6 +238,9 @@ public final class FileUtilities {
 
 	/**
 	 * Copy the fromFile contents to the toFile.  The toFile will be overwritten or created.
+	 * <p>
+	 * Consider using {@link Files#copy(Path, Path, CopyOption...)} instead if you do not need a
+	 * TaskMonitor to control the copy operation.
 	 *
 	 * @param fromFile source file
 	 * @param toFile destination file
@@ -241,7 +256,7 @@ public final class FileUtilities {
 
 		try (FileInputStream fin = new FileInputStream(fromFile)) {
 			if (monitor != null) {
-				monitor.initialize((int) fromFile.length());
+				monitor.initialize(fromFile.length());
 			}
 			return copyStreamToFile(fin, toFile, append, monitor);
 		}
@@ -263,7 +278,7 @@ public final class FileUtilities {
 
 		try (InputStream fin = fromFile.getInputStream()) {
 			if (monitor != null) {
-				monitor.initialize((int) fromFile.length());
+				monitor.initialize(fromFile.length());
 			}
 			copyStreamToFile(fin, toFile, append, monitor);
 		}
@@ -285,7 +300,7 @@ public final class FileUtilities {
 				OutputStream out = toFile.getOutputStream()) {
 
 			if (monitor != null) {
-				monitor.initialize((int) fromFile.length());
+				monitor.initialize(fromFile.length());
 			}
 			copyStreamToStream(fin, out, monitor);
 		}
@@ -385,8 +400,37 @@ public final class FileUtilities {
 	}
 
 	/**
+	 * Create {@code file} with owner-only permissions and return a stream for writing.
+	 * The stream is opened on the same file handle used to create the file
+	 * (O_CREAT|O_EXCL on POSIX / CREATE_NEW on Windows), so there is no second path
+	 * lookup between creation and write.
+	 * @param file file to be created and written
+	 * @return file output stream
+	 * @throws IOException if operation fails
+	 */
+	public static OutputStream newOwnerPrivateFileOutputStream(File file) throws IOException {
+		Path path = file.toPath();
+
+		if (file.exists() && !file.canWrite()) {
+			file.setWritable(true, true);
+		}
+		Files.deleteIfExists(path);
+
+		Set<OpenOption> opts = Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+		try {
+			FileAttribute<Set<PosixFilePermission>> perms =
+				PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"));
+			return Channels.newOutputStream(FileChannel.open(path, opts, perms));
+		}
+		catch (UnsupportedOperationException e) {
+			// Non-POSIX (Windows): rely on parent-directory ACL, as documented
+			return Channels.newOutputStream(FileChannel.open(path, opts));
+		}
+	}
+
+	/**
 	 * Delete a file or directory and all of its contents
-	 * 
+	 *
 	 * @param dir the directory to delete
 	 * @return true if delete was successful. If false is returned, a partial
 	 *         delete may have occurred.
@@ -422,6 +466,10 @@ public final class FileUtilities {
 	 * @throws CancelledException if the operation is cancelled
 	 */
 	public final static boolean deleteDir(File dir, TaskMonitor monitor) throws CancelledException {
+		if (Files.isSymbolicLink(dir.toPath())) {
+			return dir.delete();
+		}
+
 		File[] files = dir.listFiles();
 		if (files == null) {
 			return dir.delete();
@@ -431,7 +479,7 @@ public final class FileUtilities {
 
 		for (int i = 0; i < files.length; i++) {
 			monitor.checkCancelled();
-			if (files[i].isDirectory()) {
+			if (files[i].isDirectory() && !Files.isSymbolicLink(files[i].toPath())) {
 				// use a dummy monitor as not to ruin our progress
 				if (!doDeleteDir(files[i], monitor)) {
 					printDebug("Unable to delete directory: " + files[i]);
@@ -466,7 +514,7 @@ public final class FileUtilities {
 
 		for (File file : files) {
 			monitor.checkCancelled();
-			if (file.isDirectory()) {
+			if (file.isDirectory() && !Files.isSymbolicLink(file.toPath())) {
 				// use a dummy monitor as not to ruin our progress
 				if (!doDeleteDir(file, monitor)) {
 					printDebug("Unable to delete directory: " + file);
@@ -629,7 +677,7 @@ public final class FileUtilities {
 
 		try (InputStream fin = new FileInputStream(fromFile)) {
 			if (monitor != null) {
-				monitor.initialize((int) fromFile.length());
+				monitor.initialize(fromFile.length());
 			}
 			copyStreamToStream(fin, out, monitor);
 		}
@@ -842,12 +890,75 @@ public final class FileUtilities {
 	}
 
 	/**
-	 * Returns true if the given <code>potentialParentFile</code> is the parent path of
-	 * the given <code>otherFile</code>, or if the two file paths point to the same path.
+	 * Tests if {@code otherPath} starts with {@code potentialParentPath}. The paths are
+	 * {@link Path#normalize() normalized} before comparing.
+	 *
+	 * @param potentialParentPath The path that may be the parent
+	 * @param otherPath The path that may be the child
+	 * @return true if the normalized {@code otherPath} starts with the normalized 
+	 *   {@code potentialParentPath} and the paths are {@link Paths#get valid}; otherwise false
+	 */
+	public static boolean startsWith(String potentialParentPath, String otherPath) {
+		try {
+			return Paths.get(otherPath)
+					.normalize()
+					.startsWith(Paths.get(potentialParentPath).normalize());
+		}
+		catch (InvalidPathException e) {
+			return false;
+		}
+	}
+
+	/**
+	 * Tests if {@code otherPath} starts with any of the given {@code potentialParents}. The paths 
+	 * are {@link Path#normalize() normalized} before comparing.
+	 *
+	 * @param potentialParents The paths that may be the parent
+	 * @param otherPath The path that may be the child
+	 * @return boolean true if the normalized {@code otherPath} starts with any of the given
+	 *   normalized {@code potentialParents}s and the paths are {@link Paths#get valid}; otherwise
+	 *   false
+	 */
+	public static boolean startsWith(Collection<ResourceFile> potentialParents, String otherPath) {
+		return potentialParents.stream().anyMatch(p -> startsWith(p.getAbsolutePath(), otherPath));
+	}
+
+	/**
+	 * {@return a new {@link File} object from the given {@code secureBaseDir} and 
+	 * {@code untrustedPathname} that is safe from 
+	 * <a href="https://en.wikipedia.org/wiki/Directory_traversal_attack"> path traversal 
+	 * attacks</a>}
+	 * 
+	 * @param secureBaseDir The trusted base directory from which to create the {@link File}
+	 * @param untrustedPathname A pathname relative to the {@code baseDir} used to form the new {@link File},
+	 *   possibly supplied or controlled by an attacker
+	 * @throws IOException if a path traversal attack is detected
+	 */
+	public static File getSecureFile(File secureBaseDir, String untrustedPathname)
+			throws IOException {
+		File f = new File(secureBaseDir, untrustedPathname);
+		if (!startsWith(secureBaseDir.getPath(), f.getPath())) {
+			throw new IOException("Path traversal detected! '%s' escapes '%s'"
+					.formatted(untrustedPathname, secureBaseDir));
+		}
+		return f;
+	}
+
+	/**
+	 * Returns true if the given {@code potentialParentFile} is the parent path of
+	 * the given {@code otherFile}, or if the two file paths point to the same path.
+	 * <p>
+	 * NOTE: Both files are converted to their {@link File#getCanonicalPath() canonical form} prior
+	 * to comparing their paths, which may have performance implications, particularly on Windows.
+	 * <p>
+	 * WARNING: The canonical form of a pathname may change depending on whether or not 
+	 * the file or directory exists (particularly on Windows). If any of the given {@link File} 
+	 * parameters do not exist, this method may not behave as expected.
 	 *
 	 * @param potentialParentFile The file that may be the parent
 	 * @param otherFile The file that may be the child
-	 * @return boolean true if otherFile's path is within potentialParentFile's path
+	 * @return boolean true if {@code otherFile}'s canonical path is within 
+	 *   {@code potentialParentFile}'s canonical path
 	 */
 	public static boolean isPathContainedWithin(File potentialParentFile, File otherFile) {
 		try {
@@ -869,17 +980,25 @@ public final class FileUtilities {
 	}
 
 	/**
-	 * Returns true if any of the given <code>potentialParents</code> is the parent path of or has
-	 * the same path as the given <code>otherFile</code>.
-	 *
+	 * Returns true if any of the given {@code potentialParents} is the parent path of or has
+	 * the same path as the given {@code otherFile}.
+	 * <p>
+	 * NOTE: All files are converted to their {@link File#getCanonicalPath() canonical form} prior
+	 * to comparing their paths, which may have performance implications, particularly on Windows.
+	 * <p>
+	 * WARNING: The canonical form of a pathname may change depending on whether or not 
+	 * the file or directory exists (particularly on Windows). If any of the given {@link File} 
+	 * parameters do not exist, this method may not behave as expected.
+	 * 
 	 * @param potentialParents The files that may be the parent
 	 * @param otherFile The file that may be the child
-	 * @return boolean true if otherFile's path is within any of the potentialParents' paths 
+	 * @return boolean true if {@code otherFile}'s canonical path is within any of the 
+	 *   {@code potentialParents}' canonical paths 
 	 */
 	public static boolean isPathContainedWithin(Collection<ResourceFile> potentialParents,
 			ResourceFile otherFile) {
-
-		return potentialParents.stream().anyMatch(parent -> parent.containsPath(otherFile));
+		File f = otherFile.getFile(false);
+		return potentialParents.stream().anyMatch(p -> isPathContainedWithin(p.getFile(false), f));
 	}
 
 	/**
@@ -1191,6 +1310,23 @@ public final class FileUtilities {
 	 * @param f The file (or directory) to set the permissions of.
 	 */
 	public static void setOwnerOnlyPermissions(File f) {
+		// Where the file system has POSIX permissions, change them in one step: in the steps
+		// below even the owner briefly cannot read or write, and another process using the same
+		// directory (such as the user temp directory) fails to create files in it.
+		try {
+			Path path = f.toPath();
+			Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(path);
+			permissions.removeAll(EnumSet.of(PosixFilePermission.GROUP_READ,
+				PosixFilePermission.GROUP_WRITE, PosixFilePermission.OTHERS_READ,
+				PosixFilePermission.OTHERS_WRITE));
+			permissions.add(PosixFilePermission.OWNER_READ);
+			permissions.add(PosixFilePermission.OWNER_WRITE);
+			Files.setPosixFilePermissions(path, permissions);
+			return;
+		}
+		catch (UnsupportedOperationException | IOException e) {
+			// fall back to the File methods
+		}
 		// It's not clear from the below methods' documentation if you have to first
 		// clear permissions for everyone before setting them for just the owner.
 		// We'll do the (possibly) extra step though to ensure we get the behavior

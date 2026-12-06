@@ -15,11 +15,11 @@
  */
 package ghidra.app.util.bin.format.dwarf;
 
-import static ghidra.app.util.bin.format.dwarf.attribs.DWARFAttribute.*;
+import static ghidra.app.util.bin.format.dwarf.DWARFTag.*;
+import static ghidra.app.util.bin.format.dwarf.attribs.DWARFAttributeId.*;
 
 import java.io.IOException;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.*;
 
 import ghidra.app.util.bin.format.dwarf.DWARFFunction.CommitMode;
 import ghidra.app.util.bin.format.dwarf.expression.DWARFExpression;
@@ -59,6 +59,7 @@ public class DWARFFunctionImporter {
 	private Set<Long> processedOffsets = new HashSet<>();
 	private Set<Address> functionsProcessed = new HashSet<>();
 	private Set<Address> variablesProcesesed = new HashSet<>();
+	private Map<DWARFName, DWARFFunction> prototypeFuncStubs = new HashMap<>();
 
 	private TaskMonitor monitor;
 
@@ -97,6 +98,8 @@ public class DWARFFunctionImporter {
 			}
 		}
 
+		indexPrototypeFuncs();
+
 		monitor.initialize(prog.getTotalAggregateCount(), "DWARF - Create Funcs & Symbols");
 		for (DIEAggregate diea : prog.allAggregates()) {
 			monitor.increment();
@@ -115,11 +118,11 @@ public class DWARFFunctionImporter {
 						}
 						break;
 					case DW_TAG_variable:
-						// only process variable definitions that are static variables
-						// (ie. they are children of the compunit root, ie. depth == 1).
-						// Local variables should be children of dw_tag_subprograms
-						// and will be handled in processFuncChildren()
-						if (diea.getDepth() == 1) {
+						// Only process variable definitions that are global static variables
+						// (not nested under a subprogram DIE)
+						// Static variables scoped inside a function should be children of 
+						// dw_tag_subprograms and will be handled in processFuncChildren()
+						if (diea.findAncestor(DW_TAG_subprogram) == null) {
 							outputGlobal(DWARFVariable.readGlobalVariable(diea));
 						}
 						break;
@@ -150,6 +153,21 @@ public class DWARFFunctionImporter {
 		}
 	}
 
+	private void indexPrototypeFuncs() throws CancelledException {
+		monitor.initialize(prog.getDIEContainer().getDIECount(),
+			"DWARF - Indexing Func Prototypes");
+		for (DIEAggregate diea : prog.allAggregates(DW_TAG_subprogram)) {
+			monitor.setProgress(diea.getHeadFragment().getIndex());
+			monitor.checkCancelled();
+
+			if (DWARFFunction.isPrototypeFuncdecl(diea) &&
+				DWARFFunction.readPrototype(diea) instanceof DWARFFunction dfunc &&
+				!dfunc.isBlankSignature()) {
+				prototypeFuncStubs.putIfAbsent(dfunc.name, dfunc);
+			}
+		}
+	}
+
 	private void processSubprogram(DIEAggregate diea)
 			throws IOException, InvalidInputException, DWARFExpressionException {
 
@@ -165,6 +183,12 @@ public class DWARFFunctionImporter {
 		}
 
 		FunctionDefinition origFuncDef = dfunc.asFunctionDefinition(true); // before any fixups
+
+		if (dfunc.isBlankSignature() && DWARFFunction.hasNoSignatureInformation(diea) &&
+			importOptions.isUseMatchingFuncPrototypeDecls() &&
+			prototypeFuncStubs.get(dfunc.name) instanceof DWARFFunction protoFunc) {
+			dfunc.setInfoFromPrototypeFunc(protoFunc);
+		}
 
 		if (functionsProcessed.contains(dfunc.address)) {
 			markAllChildrenAsProcessed(dfunc.diea.getHeadFragment());
@@ -221,12 +245,12 @@ public class DWARFFunctionImporter {
 			funcDefDT = prog.getGhidraProgram()
 					.getDataTypeManager()
 					.addDataType(funcDefDT, DWARFDataTypeConflictHandler.INSTANCE);
+			importSummary.funcSignaturesAdded++;
 
 			// Look for the source info in the funcdef die and fall back to its
 			// parent's source info (handles auto-generated ctors and such)
 			dwarfDTM.addDataType(diea.getOffset(), funcDefDT,
 				DWARFSourceInfo.getSourceInfoWithFallbackToParent(diea));
-
 		}
 
 	}
@@ -248,13 +272,16 @@ public class DWARFFunctionImporter {
 	
 	private void decorateFunctionWithDWARFInfo(DWARFFunction dfunc,
 			FunctionDefinition origFuncDef) {
-		if (dfunc.sourceInfo != null) {
+		DWARFSourceInfo dsi = dfunc.sourceInfo;
+		if (dsi == null) {
+			dsi = DWARFSourceInfo.getSourceInfoWithFallbackToParent(dfunc.diea);
+		}
+		if (dsi != null) {
 			// Move the function into the program tree of the file
-			moveIntoFragment(dfunc.function.getName(), dfunc.getBody(),
-				dfunc.sourceInfo.filename());
+			moveIntoFragment(dfunc.function.getName(), dfunc.getBody(), dsi.filename());
 
 			if (importOptions.isOutputSourceLocationInfo()) {
-				appendPlateComment(dfunc.address, "", dfunc.sourceInfo.getDescriptionStr());
+				appendPlateComment(dfunc.address, "", dsi.getDescriptionStr());
 			}
 		}
 		if (importOptions.isOutputDIEInfo()) {
@@ -331,7 +358,7 @@ public class DWARFFunctionImporter {
 		// offsetFromFuncStart will be -1 if the containing block didn't have location info
 
 		for (DebugInfoEntry childEntry : diea.getHeadFragment().getChildren()) {
-			DIEAggregate childDIEA = prog.getAggregate(childEntry);
+			DIEAggregate childDIEA = prog.getDIEContainer().getAggregate(childEntry);
 
 			switch (childDIEA.getTag()) {
 				case DW_TAG_variable: {
@@ -388,6 +415,11 @@ public class DWARFFunctionImporter {
 		Namespace namespace = globalVar.name.getParentNamespace(currentProgram);
 		String name = globalVar.name.getName();
 		Address address = globalVar.getRamAddress();
+		if (prog.isZeroDataAddress(address)) {
+			// skip, its probably an incomplete DIE with a zero-d out location / address
+			// we can't create a bookmark with a warning since we don't have a good address.
+			return;
+		}
 		DataType dataType = globalVar.type;
 
 		SymbolTable symbolTable = currentProgram.getSymbolTable();

@@ -15,7 +15,7 @@
  */
 package ghidra.program.model.pcode;
 
-import static ghidra.program.model.pcode.AttributeId.ATTRIB_CONTENT;
+import static ghidra.program.model.pcode.AttributeId.*;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -235,6 +235,29 @@ public class XmlEncode implements CachedEncoder {
 	@Override
 	public void writeOpcode(AttributeId attribId, OpCode opcode) throws IOException {
 		String name = opcode.getName();
+		if (attribId == ATTRIB_CONTENT) {
+			if (tagStatus == TAG_START) {
+				buffer.append('>');
+			}
+			buffer.append(name);
+			tagStatus = TAG_CONTENT;
+			return;
+		}
+		buffer.append(' ');
+		buffer.append(attribId.name());
+		buffer.append("=\"");
+		buffer.append(name);
+		buffer.append("\"");
+	}
+
+	@Override
+	public void writeOpcode(AttributeId attribId, int opcode) throws IOException {
+		writeOpcode(attribId, OpCode.getOpcode(opcode));
+	}
+
+	@Override
+	public void writeDataTypeMeta(AttributeId attribId, MetaDataType metatype) throws IOException {
+		String name = metatype.toString();
 		if (attribId == ATTRIB_CONTENT) {
 			if (tagStatus == TAG_START) {
 				buffer.append('>');

@@ -115,7 +115,9 @@ public abstract class AbstractPcodeMachine<T> implements PcodeMachine<T> {
 	 * 
 	 * @return the library
 	 */
-	protected abstract PcodeUseropLibrary<T> createUseropLibrary();
+	protected PcodeUseropLibrary<T> createUseropLibrary() {
+		return PcodeUseropLibraryFactory.createUseropLibraryForLanguage(language, arithmetic);
+	}
 
 	@Override
 	public SleighLanguage getLanguage() {
@@ -322,12 +324,8 @@ public abstract class AbstractPcodeMachine<T> implements PcodeMachine<T> {
 		 * addressed by formalizing and better exposing the notion of p-code stacks (of p-code
 		 * frames)
 		 */
-		PcodeProgram pcode = compileSleigh("breakpoint:" + address, String.format("""
-				if (!(%s)) goto <nobreak>;
-					emu_swi();
-				<nobreak>
-					emu_exec_decoded();
-				""", sleighCondition));
+		PcodeProgram pcode = compileSleigh("breakpoint:" + address,
+			SleighUtils.sleighForConditionalBreak(sleighCondition));
 		injects.put(address, pcode);
 	}
 
@@ -343,7 +341,6 @@ public abstract class AbstractPcodeMachine<T> implements PcodeMachine<T> {
 
 	/**
 	 * Perform checks on a requested LOAD
-	 * 
 	 * <p>
 	 * Throw an exception if the LOAD should cause an interrupt.
 	 * 
@@ -368,7 +365,6 @@ public abstract class AbstractPcodeMachine<T> implements PcodeMachine<T> {
 
 	/**
 	 * Perform checks on a requested STORE
-	 * 
 	 * <p>
 	 * Throw an exception if the STORE should cause an interrupt.
 	 * 
@@ -382,7 +378,8 @@ public abstract class AbstractPcodeMachine<T> implements PcodeMachine<T> {
 		}
 		try {
 			long concrete = arithmetic.toLong(offset, Purpose.LOAD);
-			if (accessBreakpoints.hasEntry(space.getAddress(concrete), AccessKind::trapsWrite)) {
+			Address address = space.getAddress(concrete);
+			if (accessBreakpoints.hasEntry(address, AccessKind::trapsWrite)) {
 				throw new InterruptPcodeExecutionException(null, null);
 			}
 		}

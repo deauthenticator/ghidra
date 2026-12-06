@@ -15,7 +15,7 @@
  */
 package ghidra.app.plugin.core.debug.gui.register;
 
-import static ghidra.lifecycle.Unfinished.TODO;
+import static ghidra.lifecycle.Unfinished.*;
 import static org.junit.Assert.*;
 
 import java.math.BigInteger;
@@ -151,10 +151,10 @@ public class DebuggerTraceRegistersProviderTest extends AbstractDebuggerRegister
 		activateThread(thread);
 		waitForSwing();
 
-		controlService.setCurrentMode(tb.trace, ControlMode.RW_EMULATOR);
-
-		assertTrue(registersProvider.actionEnableEdits.isEnabled());
-		performAction(registersProvider.actionEnableEdits);
+		controlService.setCurrentMode(tb.trace, ControlMode.EMULATOR, true);
+		assertTrue(controlService.getCurrentMode(tb.trace).isEditable());
+		//assertTrue(registersProvider.actionEnableEdits.isEnabled());
+		//performAction(registersProvider.actionEnableEdits);
 
 		addRegisterValues(thread);
 		waitForDomainObject(tb.trace);
@@ -183,10 +183,10 @@ public class DebuggerTraceRegistersProviderTest extends AbstractDebuggerRegister
 		activateThread(thread);
 		waitForSwing();
 
-		controlService.setCurrentMode(tb.trace, ControlMode.RW_EMULATOR);
-
-		assertTrue(registersProvider.actionEnableEdits.isEnabled());
-		performAction(registersProvider.actionEnableEdits);
+		controlService.setCurrentMode(tb.trace, ControlMode.EMULATOR, true);
+		assertTrue(controlService.getCurrentMode(tb.trace).isEditable());
+		//assertTrue(registersProvider.actionEnableEdits.isEnabled());
+		//performAction(registersProvider.actionEnableEdits);
 
 		addRegisterValues(thread);
 		waitForDomainObject(tb.trace);
@@ -259,8 +259,10 @@ public class DebuggerTraceRegistersProviderTest extends AbstractDebuggerRegister
 			waitForDialogComponent(RegisterDataSettingsDialog.class);
 		Settings settings = dialog.getSettings();
 		FormatSettingsDefinition format = FormatSettingsDefinition.DEF;
-		format.setChoice(settings, FormatSettingsDefinition.DECIMAL);
-		runSwing(() -> dialog.okCallback());
+		runSwing(() -> {
+			format.setChoice(settings, FormatSettingsDefinition.DECIMAL);
+		});
+		pressButtonByText(dialog, "OK");
 
 		// The data is the settings. Wonderful :/
 		assertEquals(FormatSettingsDefinition.DECIMAL, format.getChoice(data));
@@ -353,26 +355,6 @@ public class DebuggerTraceRegistersProviderTest extends AbstractDebuggerRegister
 		assertR0RowValueEmpty();
 		assertPCRowTypeEmpty();
 		assertR0RowTypeEmpty();
-	}
-
-	@Test
-	public void testActionEnableEdits() throws Exception {
-		traceManager.openTrace(tb.trace);
-		TraceThread thread = addThread();
-		waitForSwing();
-
-		assertFalse(registersProvider.actionEnableEdits.isEnabled());
-
-		activateThread(thread);
-		waitForSwing();
-
-		assertTrue(registersProvider.actionEnableEdits.isEnabled());
-
-		// NB, can't activate "null" trace. Manager ignores it.
-		traceManager.closeTrace(tb.trace);
-		waitForSwing();
-
-		assertFalse(registersProvider.actionEnableEdits.isEnabled());
 	}
 
 	@Test

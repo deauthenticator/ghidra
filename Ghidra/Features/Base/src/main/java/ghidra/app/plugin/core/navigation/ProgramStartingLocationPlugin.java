@@ -18,8 +18,8 @@ package ghidra.app.plugin.core.navigation;
 import java.io.IOException;
 import java.util.*;
 
-import org.jdom.Element;
-import org.jdom.JDOMException;
+import org.jdom2.Element;
+import org.jdom2.JDOMException;
 
 import docking.widgets.OptionDialog;
 import ghidra.app.CorePluginPackage;
@@ -74,13 +74,13 @@ public class ProgramStartingLocationPlugin extends ProgramPlugin {
 
 	@Override
 	public void processEvent(PluginEvent event) {
+
 		super.processEvent(event);
 
 		if (event instanceof FirstTimeAnalyzedPluginEvent ev) {
 			Program program = ev.getProgram();
 			if (program != null) {
-				// call firstAnalysisCompleted() in its own swing thread so we don't block
-				// the event broadcast thread with a GUI modal popup
+				// call later so we don't block the event broadcast thread with a GUI modal popup
 				Swing.runLater(() -> firstAnalysisCompleted(program));
 			}
 		}

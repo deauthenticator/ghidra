@@ -30,7 +30,6 @@ import org.junit.experimental.categories.Category;
 import generic.test.category.NightlyCategory;
 import ghidra.app.plugin.core.debug.utils.ManagedDomainObject;
 import ghidra.program.model.address.AddressSpace;
-import ghidra.pty.testutil.DummyProc;
 import ghidra.trace.database.ToyDBTraceBuilder;
 import ghidra.trace.model.Lifespan;
 import ghidra.trace.model.Trace;
@@ -44,7 +43,8 @@ public class LldbHooksTest extends AbstractLldbTraceRmiTest {
 	private static final long RUN_TIMEOUT_MS = 5000;
 	private static final long RETRY_MS = 500;
 
-	record LldbAndTrace(LldbAndConnection conn, ManagedDomainObject mdo) implements AutoCloseable {
+	record LldbAndTrace(LldbAndConnection conn, ManagedDomainObject<Trace> mdo)
+			implements AutoCloseable {
 		public void execute(String cmd) {
 			conn.execute(cmd);
 		}
@@ -59,8 +59,22 @@ public class LldbHooksTest extends AbstractLldbTraceRmiTest {
 
 		@Override
 		public void close() throws Exception {
-			conn.close();
-			mdo.close();
+			Exception toThrow = null;
+			try {
+				conn.close();
+			}
+			catch (Exception e) {
+				toThrow = e;
+			}
+			try {
+				mdo.close();
+			}
+			catch (Exception e) {
+				toThrow = e;
+			}
+			if (toThrow != null) {
+				throw toThrow;
+			}
 		}
 	}
 
@@ -69,8 +83,8 @@ public class LldbHooksTest extends AbstractLldbTraceRmiTest {
 		LldbAndConnection conn = startAndConnectLldb();
 		try {
 			conn.execute("ghidra trace start");
-			ManagedDomainObject mdo = waitDomainObject("/New Traces/lldb/noname");
-			tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			ManagedDomainObject<Trace> mdo = waitTrace("/New Traces/lldb/noname");
+			tb = new ToyDBTraceBuilder(mdo.get());
 			return new LldbAndTrace(conn, mdo);
 		}
 		catch (Exception e) {
@@ -86,10 +100,10 @@ public class LldbHooksTest extends AbstractLldbTraceRmiTest {
 	// TODO: This passes if you single-step through it but fails on some transactional stuff if run
 	//@Test
 	public void testOnNewThread() throws Exception {
-		String cloneExit = DummyProc.which("expCloneExit");
+		String specimen = getSpecimenNewThreadAndExit();
 		try (LldbAndTrace conn = startAndSyncLldb()) {
 
-			start(conn, "%s".formatted(cloneExit));
+			start(conn, "%s".formatted(specimen));
 			conn.execute("break set -n work");
 			waitForPass(() -> {
 				TraceObject proc = tb.objAny0("Processes[]");
@@ -115,11 +129,11 @@ public class LldbHooksTest extends AbstractLldbTraceRmiTest {
 	// TODO: This passes if you single-step through it but fails on some transactional stuff if run
 	//@Test
 	public void testOnThreadSelected() throws Exception {
-		String cloneExit = DummyProc.which("expCloneExit");
+		String specimen = getSpecimenNewThreadAndExit();
 		try (LldbAndTrace conn = startAndSyncLldb()) {
 			traceManager.openTrace(tb.trace);
 
-			start(conn, "%s".formatted(cloneExit));
+			start(conn, "%s".formatted(specimen));
 			conn.execute("break set -n work");
 
 			waitForPass(() -> {
@@ -211,7 +225,7 @@ public class LldbHooksTest extends AbstractLldbTraceRmiTest {
 			traceManager.openTrace(tb.trace);
 
 			start(conn, getSpecimenPrint());
-			conn.execute("breakpoint set -n puts");
+			conn.execute("breakpoint set -n wrapputs");
 			conn.execute("cont");
 
 			waitStopped(conn.conn);
@@ -284,7 +298,7 @@ public class LldbHooksTest extends AbstractLldbTraceRmiTest {
 	@Test
 	public void testOnCont() throws Exception {
 		try (LldbAndTrace conn = startAndSyncLldb()) {
-			start(conn, getSpecimenRead());
+			start(conn, getSpecimenSpin());
 
 			conn.execute("cont");
 			waitRunning(conn.conn);
@@ -304,9 +318,9 @@ public class LldbHooksTest extends AbstractLldbTraceRmiTest {
 		try (LldbAndTrace conn = startAndSyncLldb()) {
 			start(conn, getSpecimenPrint());
 
-			TraceObject inf = waitForValue(() -> tb.objAny0("Processes[]"));
+			TraceObject proc = waitForValue(() -> tb.objAny0("Processes[]"));
 			waitForPass(() -> {
-				assertEquals("STOPPED", tb.objValue(inf, lastSnap(conn), "_state"));
+				assertEquals("STOPPED", tb.objValue(proc, lastSnap(conn), "_state"));
 			}, RUN_TIMEOUT_MS, RETRY_MS);
 			conn.success();
 		}
@@ -400,11 +414,29 @@ public class LldbHooksTest extends AbstractLldbTraceRmiTest {
 
 			waitStopped(conn.conn);
 			conn.execute("breakpoint delete %s".formatted(brk.getCanonicalPath().index()));
-			conn.execute("stepi");
+			waitForPass(noExc(() -> conn.execute("stepi")));
 
-			waitForPass(
-				() -> assertEquals(0,
-					tb.objValues(lastSnap(conn), "Processes[].Breakpoints[]").size()));
+			waitForPass(() -> {
+				assertEquals(0, tb.objValues(lastSnap(conn), "Processes[].Breakpoints[]").size());
+			});
+			conn.success();
+		}
+	}
+
+	// NB: This is basically the minimum working example required to cause timeout
+	// errors in LldbAndConnection's close method. The error results (I think) from
+	// the connections being torn down before 'quit' executes.  We can throw an error
+	// for this, but why really?
+	//@Test
+	//@Repeated(100)
+	public void testTimeout() throws Exception {
+		try (LldbAndTrace conn = startAndSyncLldb()) {
+			String obj = getSpecimenPrint();
+			conn.execute("file " + obj);
+			conn.execute("process launch --stop-at-entry");
+			conn.execute("ghidra trace sync-enable");
+			conn.execute("ghidra trace sync-synth-stopped");
+			txPut(conn, "processes");
 			conn.success();
 		}
 	}
@@ -413,6 +445,8 @@ public class LldbHooksTest extends AbstractLldbTraceRmiTest {
 		conn.execute("file " + obj);
 		conn.execute("ghidra trace sync-enable");
 		conn.execute("process launch --stop-at-entry");
+		conn.execute("ghidra trace sync-enable");
+		conn.execute("ghidra trace sync-synth-stopped");
 		txPut(conn, "processes");
 	}
 

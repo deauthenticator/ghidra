@@ -13,7 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+apply from: "$rootProject.projectDir/gradle/support/moduleManifest.gradle"
 apply from: "$rootProject.projectDir/gradle/support/ip.gradle"
+apply from: "$rootProject.projectDir/gradle/support/hash.gradle"
 
 // all application tests depend on all the sleigh processors to be built
 tasks.withType(Test).all {		
@@ -21,6 +23,10 @@ tasks.withType(Test).all {
 }
 
 plugins.withType(JavaPlugin) {
+
+	// build up a java classpath for javadocs
+	rootProject.ghidraPath.from(sourceSets.main.compileClasspath)
+
 	task zipSourceSubproject (type: Zip) { t ->
 							
 		// Define some metadata about the zip (name, location, version, etc....)

@@ -24,6 +24,7 @@ import java.util.regex.Pattern;
 import docking.dnd.GenericDataFlavor;
 import docking.dnd.StringTransferable;
 import docking.widgets.OptionDialog;
+import docking.widgets.OptionDialogBuilder;
 import ghidra.framework.cmd.Command;
 import ghidra.framework.plugintool.PluginTool;
 import ghidra.program.model.address.*;
@@ -34,6 +35,7 @@ import ghidra.program.model.util.MemoryByteIterator;
 import ghidra.program.util.ProgramLocation;
 import ghidra.program.util.ProgramSelection;
 import ghidra.util.*;
+import ghidra.util.datastruct.Counter;
 import ghidra.util.task.TaskMonitor;
 
 /**
@@ -41,6 +43,12 @@ import ghidra.util.task.TaskMonitor;
  *
  */
 public abstract class ByteCopier {
+
+	/**
+	 * Arbitrary number of selected bytes before we prompt the user for confirmation.  This can be 
+	 * changed as needed.s
+	 */
+	private static final long LARGE_SELECTION_COUNT = 1_000_000;
 
 	public static DataFlavor BYTE_STRING_FLAVOR = createByteStringLocalDataTypeFlavor();
 	public static DataFlavor BYTE_STRING_NO_SPACES_FLAVOR =
@@ -156,6 +164,8 @@ public abstract class ByteCopier {
 	protected ProgramSelection currentSelection;
 	protected ProgramLocation currentLocation;
 
+	private OptionDialog confirmLargeSelectionDialog;
+
 	protected ByteCopier() {
 		// limit construction
 	}
@@ -165,7 +175,35 @@ public abstract class ByteCopier {
 		if (addressSet == null || addressSet.isEmpty()) {
 			return new AddressSet(currentLocation.getAddress());
 		}
+
+		long size = addressSet.getNumAddresses();
+		if (skipLargeSelection(size)) {
+			return new AddressSet();
+		}
+
 		return currentSelection;
+	}
+
+	private boolean skipLargeSelection(long size) {
+
+		if (size < LARGE_SELECTION_COUNT) {
+			return false;
+		}
+
+		if (confirmLargeSelectionDialog == null) {
+			String message = """
+					You have copied %,d bytes.
+					Are you sure you wish to copy this many bytes?
+					""".formatted(size);
+			confirmLargeSelectionDialog = new OptionDialogBuilder("Copy Large Selection?", message)
+					.addOption("Continue")
+					.addCancel()
+					.addDontShowAgainOption()
+					.build();
+		}
+
+		int choice = confirmLargeSelectionDialog.show();
+		return choice == OptionDialog.CANCEL_OPTION;
 	}
 
 	protected Transferable copyBytes(AddressSetView addresses, boolean includeSpaces,
@@ -184,7 +222,7 @@ public abstract class ByteCopier {
 			TaskMonitor monitor) {
 
 		Memory memory = currentProgram.getMemory();
-		ByteIterator bytes = new ByteIterator(addresses, memory);
+		MemoryByteIterator bytes = new MemoryByteIterator(memory, addresses);
 		return NumericUtilities.convertBytesToString(bytes, delimiter);
 	}
 
@@ -408,24 +446,24 @@ public abstract class ByteCopier {
 		public boolean applyTo(Program program) {
 			String validString = string;
 			if (!isOnlyAsciiBytes(string)) {
-				tool.setStatusInfo("Pasted string contained non-text ascii bytes. " +
-					"Only the ascii will be used.", true);
+				status = "Pasted string contained non-text ascii bytes. " +
+					"Only the ascii will be used.";
 				validString = keepOnlyAsciiBytes(string);
 			}
 
 			byte[] bytes = getBytes(validString);
 			if (bytes == null) {
 				status = "Improper data format. Expected sequence of hex bytes";
-				tool.beep();
 				return false;
 			}
 
 			// Ensure that we are not writing over instructions
+			Counter available = new Counter();
 			Address address = currentLocation.getAddress();
-			if (!hasEnoughSpace(program, address, bytes.length)) {
+			if (!hasEnoughSpace(program, address, bytes.length, available)) {
 				status =
-					"Not enough space to paste all bytes.  Encountered data or instructions.";
-				tool.beep();
+					"Not enough space. %s bytes pasted; space for %s bytes".formatted(bytes.length,
+						available.count());
 				return false;
 			}
 
@@ -437,8 +475,7 @@ public abstract class ByteCopier {
 
 			boolean pastedAllBytes = pasteBytes(program, bytes);
 			if (!pastedAllBytes) {
-				tool.setStatusInfo("Not all bytes were pasted due to memory access issues",
-					true);
+				status = "Not all bytes were pasted due to memory access issues";
 			}
 
 			return true;
@@ -476,23 +513,21 @@ public abstract class ByteCopier {
 			return result != OptionDialog.NO_OPTION;
 		}
 
-		protected boolean hasEnoughSpace(Program program, Address address, int byteCount) {
+		protected boolean hasEnoughSpace(Program program, Address address, int byteCount,
+				Counter bytesAvailable) {
 			Listing listing = program.getListing();
 			for (int i = 0; i < byteCount;) {
 				if (address == null) {
-					status = "Not enough addresses to paste bytes";
-					tool.beep();
 					return false;
 				}
 				CodeUnit codeUnit = listing.getCodeUnitContaining(address);
 				if (!(codeUnit instanceof Data data) || data.isDefined()) {
-					status = "Cannot paste on top of defined instructions/data";
-					tool.beep();
 					return false;
 				}
 				int length = codeUnit.getLength();
 				i += length;
 				address = codeUnit.getMaxAddress().next();
+				bytesAvailable.setValue(i);
 			}
 			return true;
 		}
@@ -505,53 +540,6 @@ public abstract class ByteCopier {
 		@Override
 		public String getName() {
 			return "Paste";
-		}
-	}
-
-	/**
-	 * An iterator of bytes from memory. This class exists because the {@link MemoryByteIterator}
-	 * throws an exception from its next() method, which will not work for us.
-	 */
-	private static class ByteIterator implements Iterator<Byte> {
-
-		private MemoryByteIterator byteIterator;
-		private Byte next;
-
-		ByteIterator(AddressSetView addresses, Memory memory) {
-			byteIterator = new MemoryByteIterator(memory, addresses);
-		}
-
-		@Override
-		public boolean hasNext() {
-
-			if (next != null) {
-				return true;
-			}
-
-			if (!byteIterator.hasNext()) {
-				return false;
-			}
-
-			try {
-				next = byteIterator.next();
-			}
-			catch (MemoryAccessException e) {
-				Msg.error(this, "Unable to read next byte", e);
-				return false;
-			}
-			return true;
-		}
-
-		@Override
-		public Byte next() {
-
-			if (next == null) {
-				throw new NoSuchElementException();
-			}
-
-			Byte result = next;
-			next = null;
-			return result;
 		}
 	}
 

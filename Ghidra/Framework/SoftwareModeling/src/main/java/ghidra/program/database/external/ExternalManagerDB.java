@@ -22,11 +22,8 @@ import org.apache.commons.lang3.StringUtils;
 
 import db.*;
 import ghidra.framework.data.OpenMode;
-import ghidra.framework.store.FileSystem;
-import ghidra.program.database.ManagerDB;
 import ghidra.program.database.ProgramDB;
-import ghidra.program.database.function.FunctionDB;
-import ghidra.program.database.function.FunctionManagerDB;
+import ghidra.program.database.ProgramDBModule;
 import ghidra.program.database.map.AddressMap;
 import ghidra.program.database.symbol.*;
 import ghidra.program.model.address.Address;
@@ -36,6 +33,7 @@ import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Library;
 import ghidra.program.model.symbol.*;
 import ghidra.util.Lock;
+import ghidra.util.Lock.Closeable;
 import ghidra.util.Msg;
 import ghidra.util.exception.*;
 import ghidra.util.task.TaskMonitor;
@@ -43,11 +41,10 @@ import ghidra.util.task.TaskMonitor;
 /**
  * Manages the database for external references.
  */
-public class ExternalManagerDB implements ManagerDB, ExternalManager {
+public class ExternalManagerDB implements ProgramDBModule, ExternalManager {
 
 	private AddressMap addrMap;
 	private SymbolManager symbolMgr;
-	private FunctionManagerDB functionMgr;
 
 	private ProgramDB program;
 	private Lock lock;
@@ -90,14 +87,13 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 	}
 
 	@Override
-	public void setProgram(ProgramDB program) {
+	public void setDomainObject(ProgramDB program) {
 		this.program = program;
 		symbolMgr = program.getSymbolTable();
-		functionMgr = program.getFunctionManager();
 	}
 
 	@Override
-	public void programReady(OpenMode openMode, int currentRevision, TaskMonitor monitor)
+	public void domainObjectReady(OpenMode openMode, int currentRevision, TaskMonitor monitor)
 			throws IOException, CancelledException {
 		if (openMode != OpenMode.UPGRADE) {
 			return;
@@ -125,7 +121,7 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 
 			String name = rec.getString(OldExtNameAdapter.EXT_NAME_COL);
 			try {
-				addExternalName(name, rec.getString(OldExtNameAdapter.EXT_PATHNAME_COL),
+				doAddExternalName(name, rec.getString(OldExtNameAdapter.EXT_PATHNAME_COL),
 					SourceType.USER_DEFINED);
 				nameMap.put(rec.getKey(), name);
 			}
@@ -195,89 +191,44 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 	}
 
 	@Override
-	public ExternalLocation addExtLocation(String extLibraryName, String extLabel, Address extAddr,
+	public ExternalLocation addExtLocation(String libraryName, String extLabel, Address extAddr,
 			SourceType sourceType) throws InvalidInputException, DuplicateNameException {
 		SourceType locSourceType = checkExternalLabel(extLabel, extAddr, sourceType);
-		lock.acquire();
-		try {
-			Library libraryScope = getLibraryScope(extLibraryName);
-			if (libraryScope == null) {
-				libraryScope = addExternalName(extLibraryName, null, sourceType);
-			}
-			return addExtLocation(libraryScope, extLabel, extAddr, false, locSourceType, true);
-		}
-		finally {
-			lock.release();
+		try (Closeable c = lock.write()) {
+			Library library = addExternalLibraryName(libraryName, sourceType);
+			return addExtLocation(library, null, extLabel, extAddr, false, locSourceType, true);
 		}
 	}
 
 	@Override
-	public ExternalLocation addExtLocation(Namespace extParentNamespace, String extLabel,
-			Address extAddr, SourceType sourceType) throws InvalidInputException {
-		lock.acquire();
-		try {
-			return addExtLocation(extParentNamespace, extLabel, extAddr, false, sourceType, true);
-		}
-		finally {
-			lock.release();
-		}
-	}
-
-	@Override
-	public ExternalLocation addExtLocation(Namespace extParentNamespace, String extLabel,
+	public ExternalLocation addExtLocation(Library library, Namespace namespace, String extLabel,
 			Address extAddr, SourceType sourceType, boolean reuseExisting)
 			throws InvalidInputException {
-		lock.acquire();
-		try {
-			return addExtLocation(extParentNamespace, extLabel, extAddr, false, sourceType,
+		try (Closeable c = lock.write()) {
+			return addExtLocation(library, namespace, extLabel, extAddr, false, sourceType,
 				reuseExisting);
 		}
-		finally {
-			lock.release();
-		}
 	}
 
 	@Override
-	public ExternalLocation addExtFunction(String extLibraryName, String extLabel, Address extAddr,
+	public ExternalLocation addExtFunction(String libraryName, String extLabel, Address extAddr,
 			SourceType sourceType) throws InvalidInputException, DuplicateNameException {
 		SourceType locSourceType = checkExternalLabel(extLabel, extAddr, sourceType);
-		lock.acquire();
-		try {
-			Library libraryScope = getLibraryScope(extLibraryName);
-			if (libraryScope == null) {
-				libraryScope = addExternalName(extLibraryName, null,
-					sourceType != SourceType.DEFAULT ? sourceType : SourceType.ANALYSIS);
-			}
-			return addExtLocation(libraryScope, extLabel, extAddr, true, locSourceType, true);
-		}
-		finally {
-			lock.release();
+		try (Closeable c = lock.write()) {
+			Library library = addExternalLibraryName(libraryName,
+				sourceType != SourceType.DEFAULT ? sourceType : SourceType.ANALYSIS);
+			return addExtLocation(library, null, extLabel, extAddr, true, locSourceType, true);
 		}
 	}
 
 	@Override
-	public ExternalLocation addExtFunction(Namespace extParentNamespace, String extLabel,
-			Address extAddr, SourceType sourceType) throws InvalidInputException {
-		lock.acquire();
-		try {
-			return addExtLocation(extParentNamespace, extLabel, extAddr, true, sourceType, true);
+	public ExternalLocation addExtFunction(Library library, Namespace extNamespace, String extLabel,
+			Address extAddr, SourceType sourceType, boolean reuseExisting)
+			throws InvalidInputException {
+		try (Closeable c = lock.write()) {
+			return addExtLocation(library, extNamespace, extLabel, extAddr, true, sourceType,
+				reuseExisting);
 		}
-		finally {
-			lock.release();
-		}
-	}
-
-	@Override
-	public ExternalLocation addExtFunction(Namespace extNamespace, String extLabel, Address extAddr,
-			SourceType sourceType, boolean reuseExisting) throws InvalidInputException {
-		lock.acquire();
-		try {
-			return addExtLocation(extNamespace, extLabel, extAddr, true, sourceType, reuseExisting);
-		}
-		finally {
-			lock.release();
-		}
-
 	}
 
 	private SourceType checkExternalLabel(String extLabel, Address extAddr, SourceType source)
@@ -292,103 +243,116 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 		return extLabel == null ? SourceType.DEFAULT : source;
 	}
 
-	private ExternalLocation addExtLocation(Namespace extNamespace, String extLabel,
-			Address extAddr, boolean isFunction, SourceType sourceType, boolean reuseExisting)
-			throws InvalidInputException {
-		if (extNamespace == null) {
-			extNamespace = getLibraryScope(Library.UNKNOWN);
-			if (extNamespace == null) {
-				try {
-					extNamespace = addExternalLibraryName(Library.UNKNOWN, SourceType.ANALYSIS);
-				}
-				catch (DuplicateNameException e) {
-					// TODO: really need to reserve the unknown namespace name
-					throw new InvalidInputException(
-						"Failed to establish " + Library.UNKNOWN + " library");
-				}
-			}
+	private ExternalLocation addExtLocation(Library library, Namespace namespace,
+			String extLabel, Address extAddr, boolean isFunction, SourceType sourceType,
+			boolean reuseExisting) throws InvalidInputException {
+
+		if (library == null) {
+			library = getDefaultLibrary();
 		}
-		else if (!extNamespace.isExternal()) {
-			throw new InvalidInputException("The namespace must be an external namespace.");
-		}
+		symbolMgr.checkValidLibrary(library);
+
 		sourceType = checkExternalLabel(extLabel, extAddr, sourceType);
-		if (extAddr != null) {
-			if (!extAddr.isLoadedMemoryAddress()) {
-				throw new InvalidInputException("Invalid memory address: " + extAddr);
-			}
-			AddressSpace space = extAddr.getAddressSpace();
-			if (!space.equals(program.getAddressFactory().getAddressSpace(space.getName()))) {
-				throw new InvalidInputException(
-					"Memory address not defined for program: " + extAddr);
-			}
-		}
-		lock.acquire();
+		symbolMgr.checkExternalAddress(extAddr);
+
 		try {
-			if (sourceType == SourceType.DEFAULT) {
-				extLabel = null;
+			extLabel = cleanupLabel(extLabel, sourceType);
+			ExternalLocation loc =
+				getAndUpdateForExisting(library, namespace, extLabel, extAddr, isFunction,
+					sourceType, reuseExisting);
+			if (loc != null) {
+				return loc;
 			}
-			else if (StringUtils.isBlank(extLabel) || SymbolUtilities
-					.isReservedExternalDefaultName(extLabel, addrMap.getAddressFactory())) {
-				extLabel = null; // force use of address
-			}
-			if (extAddr != null || reuseExisting) {
-
-				ExternalLocationDB extLoc = (ExternalLocationDB) getExtLocation(extNamespace,
-					extLabel, extAddr, reuseExisting);
-
-				if (extLoc != null) {
-
-					// if there is already a location with the address, then we must use it
-					if (extLabel != null && !extLabel.equals(extLoc.getLabel())) {
-						extLoc.setLabel(extLabel, sourceType);
-					}
-					if (isFunction) {
-						// transform to a function if needed
-						extLoc = (ExternalLocationDB) createFunction(extLoc).getExternalLocation();
-					}
-					return extLoc;
-				}
-			}
-
-			// ok can't or don't want to reuse an existing one, so make a new one.
-			MemorySymbol s;
-			Address externalSpaceAddress = symbolMgr.getNextExternalSymbolAddress();
-			if (isFunction) {
-				FunctionDB function = functionMgr.createExternalFunction(externalSpaceAddress,
-					extLabel, extNamespace, null, extAddr, sourceType);
-				s = (FunctionSymbol) function.getSymbol();
-			}
-			else {
-				s = symbolMgr.createExternalCodeSymbol(externalSpaceAddress, extLabel, extNamespace,
-					sourceType, null, extAddr);
-			}
+			MemorySymbol s =
+				createNewExternalSymbol(library, namespace, extLabel, extAddr, isFunction,
+					sourceType);
 			return new ExternalLocationDB(this, s);
+
 		}
 		catch (IOException e) {
 			program.dbError(e); // will not return
 			return null;
 		}
-		finally {
-			lock.release();
+	}
+
+	private MemorySymbol createNewExternalSymbol(Library library, Namespace namespace,
+			String extLabel, Address extAddr, boolean isFunction,
+			SourceType sourceType) throws InvalidInputException, IOException {
+
+		if (isFunction) {
+			return symbolMgr.createExternalFunctionSymbol(library, extLabel, namespace, sourceType,
+				null, extAddr);
+		}
+		return symbolMgr.createExternalCodeSymbol(library, extLabel, namespace, sourceType,
+			null, extAddr);
+
+	}
+
+	private ExternalLocation getAndUpdateForExisting(Library library, Namespace namespace,
+			String extLabel,
+			Address extAddr, boolean isFunction, SourceType sourceType, boolean reuseExisting)
+			throws InvalidInputException {
+
+		if (extLabel == null || reuseExisting) {
+
+			ExternalLocationDB extLoc = (ExternalLocationDB) getExtLocation(library,
+				namespace, extLabel, extAddr, reuseExisting);
+
+			if (extLoc != null) {
+
+				// if there is already a location with the address, then we must use it
+				if (extLabel != null && !extLabel.equals(extLoc.getLabel())) {
+					extLoc.setLabel(extLabel, sourceType);
+				}
+				if (isFunction) {
+					// transform to a function if needed
+					extLoc = (ExternalLocationDB) createFunction(extLoc).getExternalLocation();
+				}
+				return extLoc;
+			}
+		}
+		return null;
+	}
+
+	private String cleanupLabel(String extLabel, SourceType sourceType) {
+		if (sourceType == SourceType.DEFAULT) {
+			extLabel = null;
+		}
+		else if (StringUtils.isBlank(extLabel) || SymbolUtilities
+				.isReservedExternalDefaultName(extLabel, addrMap.getAddressFactory())) {
+			// force use of address since name is empty or default (in this case the address
+			// can't be null (you have to specify at least one or the other)
+			extLabel = null;
+		}
+		return extLabel;
+	}
+
+	private Library getDefaultLibrary() throws AssertionError {
+		try {
+			return addExternalLibraryName(Library.UNKNOWN, SourceType.ANALYSIS);
+		}
+		catch (InvalidInputException | DuplicateNameException e) {
+			throw new AssertionError(e); // reserved name should be OK
 		}
 	}
 
 	/**
 	 * Get the external location which best matches the specified parameters.
 	 * Preference is given to extLabel over extAddr
-	 * @param library the library namespace containing this external location.
+	 * @param library the library containing this external location.
+	 * @param namespace the namespace containing the external location (may be null for global)
 	 * @param extLabel the name of the external location. Can be null.
 	 * @param extAddr the address of function in the external program.  Can be null
 	 * @return the best matching ExternalLocation or null.
 	 * @throws InvalidInputException if the extLabel name contains illegal characters (i.e. space)
 	 */
-	private ExternalLocation getExtLocation(Namespace library, String extLabel, Address extAddr,
-			boolean reuseExisting) throws InvalidInputException {
+	private ExternalLocation getExtLocation(Library library, Namespace namespace, String extLabel,
+			Address extAddr, boolean reuseExisting) throws InvalidInputException {
 
 		// Name match will also consider original import name if library is either null
-		// or a Library, otherwise only a specific namespaced name match will be considered.
+		// or a Library, otherwise only a specific namespace name match will be considered.
 		ExternalLocation match =
-			findMatchingLocationByName(library, extLabel, extAddr, reuseExisting);
+			findMatchingLocationByName(library, namespace, extLabel, extAddr, reuseExisting);
 		if (match != null) {
 			return match;
 		}
@@ -400,16 +364,17 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 		return null;
 	}
 
-	// Find an external location in the given namespace with the given name and address.  If
-	// reuseExisting is true, then also find a match as long as the name and namespace match and
+	// Find an external location in the given library and namespace with the given name and address.  If
+	// reuseExisting is true, then also find a match as long as the name, namespace and library match and
 	// the address is null.
-	private ExternalLocation findMatchingLocationByName(Namespace namespace, String extLabel,
-			Address extAddr, boolean reuseExisting) {
+	private ExternalLocation findMatchingLocationByName(Library library, Namespace namespace,
+			String extLabel, Address extAddr, boolean reuseExisting) {
 		if (StringUtils.isBlank(extLabel)) {
 			return null;
 		}
 
-		Set<ExternalLocation> externalLocations = getExternalLocations(namespace, extLabel);
+		Set<ExternalLocation> externalLocations =
+			getExternalLocations(library, namespace, extLabel);
 		if (externalLocations.isEmpty()) {
 			return null;
 		}
@@ -461,67 +426,75 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 	}
 
 	@Override
-	public Set<ExternalLocation> getExternalLocations(Namespace namespace, String extLabel) {
-		if (namespace != null && !namespace.isExternal()) {
-			return Set.of();
-		}
+	public Set<ExternalLocation> getExternalLocations(Library library, Namespace namespace,
+			String extLabel) {
 		Set<ExternalLocation> externalLocations = new HashSet<>();
-		if (namespace == null || namespace instanceof Library) {
-			// Check for matching original import name
-			SymbolIterator matchingSymbols =
-				symbolMgr.getExternalSymbolByOriginalImportName((Library) namespace, extLabel);
-			for (Symbol symbol : matchingSymbols) {
-				ExternalLocation externalLocation = getExternalLocation(symbol);
-				if (externalLocation != null) {
-					externalLocations.add(externalLocation);
+
+		try (Closeable c = lock.read()) {
+
+			if (library != null) {
+				symbolMgr.checkValidLibrary(library);
+			}
+
+			// search original mangled names if namespace is not specified
+			if (namespace == null || namespace.isGlobal()) {
+				SymbolIterator matchingSymbols =
+					symbolMgr.getExternalSymbolByOriginalImportName(library, extLabel);
+				for (Symbol symbol : matchingSymbols) {
+					ExternalLocation externalLocation = getExternalLocation(symbol);
+					if (externalLocation != null) {
+						externalLocations.add(externalLocation);
+					}
 				}
 			}
-		}
-		if (namespace != null) {
-			List<Symbol> symbols = symbolMgr.getSymbols(extLabel, namespace);
-			for (Symbol symbol : symbols) {
-				ExternalLocation externalLocation = getExternalLocation(symbol);
-				if (externalLocation != null) {
-					externalLocations.add(externalLocation);
+
+			// search for symbol name within the specified namespace
+			for (Symbol symbol : symbolMgr.getSymbols(extLabel, namespace)) {
+				if (!symbol.isExternal()) {
+					continue;
 				}
+				if (library != null && !library.equals(symbol.getLibrary())) {
+					continue;
+				}
+				externalLocations.add(getExternalLocation(symbol));
 			}
 		}
-		else {
-			for (Symbol symbol : symbolMgr.getExternalSymbols(extLabel)) {
-				ExternalLocation externalLocation = getExternalLocation(symbol);
-				if (externalLocation != null) {
-					externalLocations.add(externalLocation);
-				}
-			}
-		}
-		return Collections.unmodifiableSet(externalLocations);
+		return externalLocations;
 	}
 
 	@Override
 	public Set<ExternalLocation> getExternalLocations(String libraryName, String label) {
-		Library library = getLibraryScope(libraryName);
-		if (library == null && !StringUtils.isBlank(libraryName)) {
-			return Set.of();
+		try (Closeable c = lock.read()) {
+			Library library = getExternalLibrary(libraryName);
+			if (library == null && !StringUtils.isBlank(libraryName)) {
+				return Set.of();
+			}
+			return getExternalLocations(library, null, label);
 		}
-		return getExternalLocations(library, label);
 	}
 
 	@Override
-	public ExternalLocation getUniqueExternalLocation(Namespace namespace, String label) {
-		Set<ExternalLocation> externalLocations = getExternalLocations(namespace, label);
-		if (externalLocations.size() == 1) {
-			return externalLocations.iterator().next();
+	public ExternalLocation getUniqueExternalLocation(Library library, Namespace namespace,
+			String label) {
+		try (Closeable c = lock.read()) {
+			Set<ExternalLocation> externalLocations =
+				getExternalLocations(library, namespace, label);
+			if (externalLocations.size() == 1) {
+				return externalLocations.iterator().next();
+			}
 		}
 		return null;
 	}
 
 	@Override
 	public ExternalLocation getUniqueExternalLocation(String libraryName, String label) {
-		Library library = getLibraryScope(libraryName);
-		if (library == null && !StringUtils.isBlank(libraryName)) {
-			return null;
+		try (Closeable c = lock.read()) {
+			Library library = libraryName != null ? getExternalLibrary(libraryName) : null;
+			if (libraryName != null && library == null) {
+				return null;
+			}
+			return getUniqueExternalLocation(library, null, label);
 		}
-		return getUniqueExternalLocation(library, label);
 	}
 
 	/**
@@ -563,8 +536,7 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 		if (externalAddr.getAddressSpace() != AddressSpace.EXTERNAL_SPACE) {
 			throw new IllegalArgumentException("Expected external address");
 		}
-		lock.acquire();
-		try {
+		try (Closeable c = lock.read()) {
 			Symbol[] symbols = symbolMgr.getSymbols(externalAddr);
 			if (symbols.length == 1) {
 				return new ExternalLocationDB(this, (MemorySymbol) symbols[0]);
@@ -575,9 +547,6 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 						externalAddr);
 			}
 			return null;
-		}
-		finally {
-			lock.release();
 		}
 	}
 
@@ -601,16 +570,12 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 	 * @return true if external location was successfully removed else false
 	 */
 	public boolean removeExternalLocation(Address externalAddr) {
-		lock.acquire();
-		try {
+		try (Closeable c = lock.write()) {
 			ExternalLocationDB loc = (ExternalLocationDB) getExtLocation(externalAddr);
 			if (loc != null) {
 				loc.getSymbol().delete();
 				return true;
 			}
-		}
-		finally {
-			lock.release();
 		}
 		return false;
 	}
@@ -621,8 +586,7 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 
 	@Override
 	public boolean removeExternalLibrary(String name) {
-		lock.acquire();
-		try {
+		try (Closeable c = lock.write()) {
 			Symbol s = symbolMgr.getLibrarySymbol(name);
 			if (s != null) {
 				if (symbolMgr.getChildren(s).hasNext()) {
@@ -631,46 +595,38 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 				s.delete();
 			}
 		}
-		finally {
-			lock.release();
-		}
 		return true;
 	}
 
 	@Override
-	public void updateExternalLibraryName(String oldName, String newName, SourceType source)
+	public boolean updateExternalLibraryName(String oldName, String newName, SourceType source)
 			throws DuplicateNameException, InvalidInputException {
-		Symbol s = symbolMgr.getLibrarySymbol(oldName);
-		if (s != null) {
-			s.setName(newName, source);
+		try (Closeable c = lock.write()) {
+			Symbol s = symbolMgr.getLibrarySymbol(oldName);
+			if (s != null) {
+				s.setName(newName, source);
+				return true;
+			}
 		}
+		return false;
 	}
 
 	@Override
 	public Library addExternalLibraryName(String name, SourceType source)
 			throws DuplicateNameException, InvalidInputException {
-		lock.acquire();
-		try {
+		try (Closeable c = lock.write()) {
 			Symbol librarySymbol = symbolMgr.getLibrarySymbol(name);
 			if (librarySymbol != null) {
 				return (Library) librarySymbol.getObject();
 			}
-			return addExternalName(name, null, source);
-		}
-		finally {
-			lock.release();
+			return doAddExternalName(name, null, source);
 		}
 	}
 
-	private Library addExternalName(String name, String pathname, SourceType source)
+	private Library doAddExternalName(String name, String pathname, SourceType source)
 			throws DuplicateNameException, InvalidInputException {
 		SymbolDB s = symbolMgr.createLibrarySymbol(name, pathname, source);
 		return (Library) s.getObject();
-	}
-
-	private Library getLibraryScope(String name) {
-		LibrarySymbol s = symbolMgr.getLibrarySymbol(name);
-		return s == null ? null : s.getObject();
 	}
 
 	@Override
@@ -679,13 +635,21 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 	}
 
 	@Override
+	public List<Library> getLibraries() {
+		try (Closeable c = lock.read()) {
+			List<Library> orderedLibraries = new ArrayList<>();
+			for (LibrarySymbol libSym : symbolMgr.getLibrarySymbolList()) {
+				orderedLibraries.add(libSym.getObject());
+			}
+			return orderedLibraries;
+		}
+	}
+
+	@Override
 	public String[] getExternalLibraryNames() {
 		ArrayList<String> list = new ArrayList<>();
-		Symbol[] syms = symbolMgr.getSymbols(Address.NO_ADDRESS);
-		for (Symbol s : syms) {
-			if (s.getSymbolType() == SymbolType.LIBRARY) {
-				list.add(s.getName());
-			}
+		for (LibrarySymbol libSym : symbolMgr.getLibrarySymbolList()) {
+			list.add(libSym.getName());
 		}
 		String[] names = new String[list.size()];
 		list.toArray(names);
@@ -694,8 +658,10 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 
 	@Override
 	public Library getExternalLibrary(String name) {
-		Symbol s = symbolMgr.getLibrarySymbol(name);
-		return s != null ? (Library) s.getObject() : null;
+		try (Closeable c = lock.read()) {
+			Symbol s = symbolMgr.getLibrarySymbol(name);
+			return s != null ? (Library) s.getObject() : null;
+		}
 	}
 
 	@Override
@@ -716,38 +682,38 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 			return;
 		}
 
-		validateExternalPath(externalPath);
+		LibrarySymbol.validateExternalPath(externalPath);
 
-		lock.acquire();
-		try {
-			LibrarySymbol s = symbolMgr.getLibrarySymbol(externalName);
-			if (s == null) {
-				try {
-					addExternalName(externalName, externalPath,
-						userDefined ? SourceType.USER_DEFINED : SourceType.IMPORTED);
-				}
-				catch (DuplicateNameException e) {
-					throw new AssertException(e);
-				}
-			}
-			else {
-				s.setExternalLibraryPath(externalPath);
-			}
+		try (Closeable c = lock.write()) {
+			Library library = addExternalLibraryName(externalName,
+				userDefined ? SourceType.USER_DEFINED : SourceType.IMPORTED);
+			LibrarySymbol libSym = (LibrarySymbol) library.getSymbol();
+			libSym.setExternalLibraryPath(externalPath);
 		}
-		finally {
-			lock.release();
+		catch (DuplicateNameException e) {
+			// ignore - new externalName conflicts with another namespace
 		}
 	}
 
-	private void validateExternalPath(String path) throws InvalidInputException {
-		if (path == null) {
-			return; // null is an allowed value (used to clear)
-		}
+	@Override
+	public int getLibraryOrdinal(String libraryName) {
+		LibrarySymbol libSym = symbolMgr.getLibrarySymbol(libraryName);
+		return libSym != null ? libSym.getOrdinal() : -1;
+	}
 
-		int len = path.length();
-		if (len == 0 || path.charAt(0) != FileSystem.SEPARATOR_CHAR) {
-			throw new InvalidInputException(
-				"Absolute path must begin with '" + FileSystem.SEPARATOR_CHAR + "'");
+	@Override
+	public int setLibraryOrdinal(String libraryName, int ordinal) {
+		if (Library.UNKNOWN.equals(libraryName)) {
+			Msg.warn(this, "Ignoring external library ordinal assignment for " + libraryName);
+			return -1;
+		}
+		try (Closeable c = lock.write()) {
+			LibrarySymbol libSym = symbolMgr.getLibrarySymbol(libraryName);
+			if (libSym == null) {
+				return -1;
+			}
+			libSym.setOrdinal(ordinal);
+			return libSym.getOrdinal();
 		}
 	}
 
@@ -755,8 +721,7 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 		if (extLoc.isFunction()) {
 			return extLoc.getFunction();
 		}
-		lock.acquire();
-		try {
+		try (Closeable _ = lock.write()) {
 			SymbolDB symbol = (SymbolDB) extLoc.getSymbol();
 			if (!(symbol instanceof CodeSymbol)) {
 				throw new IllegalStateException("Expected external code symbol");
@@ -765,20 +730,23 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 			String origImpName = extLoc.getOriginalImportedName();
 			String name = symbol.getName();
 			Namespace namespace = symbol.getParentNamespace();
-			Address extAddr = symbol.getAddress();
+			Library library = symbol.getLibrary();
+			Address externalSpaceAddress = symbol.getAddress();
 			SourceType source = symbol.getSource();
 
 			((CodeSymbol) symbol).delete(true);
 
-			return functionMgr.createExternalFunction(extAddr, name, namespace, origImpName,
-				extProgAddr, source);
+			FunctionSymbol functionSymbol = symbolMgr.createExternalFunctionSymbol(library,
+				externalSpaceAddress, name, namespace, source, origImpName, extProgAddr);
+			return functionSymbol.getObject();
 		}
-		catch (Exception e) {
-			throw new RuntimeException("Unexpected exception", e);
+		catch (InvalidInputException e) {
+			throw new AssertException(e);
 		}
-		finally {
-			lock.release();
+		catch (IOException e) {
+			program.dbError(e);
 		}
+		return null;
 	}
 
 	AddressMap getAddressMap() {
@@ -792,11 +760,13 @@ public class ExternalManagerDB implements ManagerDB, ExternalManager {
 
 	@Override
 	public ExternalLocationIterator getExternalLocations(String externalName) {
-		Library scope = getLibraryScope(externalName);
-		if (scope != null) {
-			return new ExternalLocationDBIterator(symbolMgr.getSymbols(scope));
+		try (Closeable c = lock.read()) {
+			Library library = getExternalLibrary(externalName);
+			if (library != null) {
+				return new ExternalLocationDBIterator(symbolMgr.getSymbols(library));
+			}
+			return new ExternalLocationDBIterator();
 		}
-		return new ExternalLocationDBIterator();
 	}
 
 	private class ExternalLocationDBIterator implements ExternalLocationIterator {

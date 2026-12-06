@@ -9,6 +9,7 @@ import java.util.Objects;
 import ghidra.lisa.pcode.locations.PcodeLocation;
 import ghidra.lisa.pcode.statements.PcodeBinaryOperator;
 import ghidra.pcode.exec.BytesPcodeArithmetic;
+import ghidra.pcode.opbehavior.*;
 import ghidra.pcode.utils.Utils;
 import ghidra.program.model.lang.Language;
 import ghidra.program.model.lang.RegisterValue;
@@ -152,6 +153,11 @@ public class PcodeByteBasedConstantPropagation
 
 		PcodeLocation ploc = (PcodeLocation) pp.getLocation();
 		PcodeOp op = ploc.op;
+		OpBehavior opBehavior = OpBehaviorFactory.getOpBehavior(op.getOpcode());
+		if (opBehavior instanceof SpecialOpBehavior) {
+			// TODO
+			return top();
+		}
 
 		byte[] bytes = arithmetic.unaryOp(op.getOpcode(), op.getOutput().getSize(),
 			op.getInput(0).getSize(), arg.getValue(op.getInput(0).getSize()));
@@ -172,7 +178,9 @@ public class PcodeByteBasedConstantPropagation
 			SemanticOracle oracle) {
 
 		if ((left.isTop || right.isTop) && !left.equals(right)) {
-			if (left.value == 0L || right.value == 0L) {
+			// only the non-top operand's value is meaningful here
+			PcodeByteBasedConstantPropagation nonTop = left.isTop ? right : left;
+			if (nonTop.value == 0L) {
 				if (operator instanceof PcodeBinaryOperator poperator &&
 					poperator.getOp().getOpcode() == PcodeOp.INT_MULT) {
 					return new PcodeByteBasedConstantPropagation(0L);
@@ -183,8 +191,16 @@ public class PcodeByteBasedConstantPropagation
 
 		PcodeLocation ploc = (PcodeLocation) pp.getLocation();
 		PcodeOp op = ploc.op;
+		OpBehavior opBehavior = OpBehaviorFactory.getOpBehavior(op.getOpcode());
+		if (opBehavior instanceof SpecialOpBehavior) {
+			// TODO
+			return left;
+		}
 		if (left.isTop) {
-			return specialCaseLogic(op);
+			// Unequal operands involving TOP were handled above, so right is TOP too.
+			// Equal abstract values do not imply equal concrete values: TOP - TOP
+			// cannot be folded to zero without knowing both refer to the same value.
+			return top();
 		}
 		int lsize = op.getInput(0).getSize();
 		int rsize = op.getInput(1).getSize();
@@ -193,16 +209,6 @@ public class PcodeByteBasedConstantPropagation
 			rsize, right.getValue(rsize));
 		return new PcodeByteBasedConstantPropagation(bytes, op.getOutput().getSize(),
 			isBigEndian);
-	}
-
-	// These are instances that return zero when left==right.
-	private PcodeByteBasedConstantPropagation specialCaseLogic(PcodeOp op) {
-		int opcode = op.getOpcode();
-		if (opcode == PcodeOp.INT_SUB || opcode == PcodeOp.FLOAT_SUB ||
-			opcode == PcodeOp.BOOL_XOR || opcode == PcodeOp.INT_XOR) {
-			return new PcodeByteBasedConstantPropagation(0L);
-		}
-		return top();
 	}
 
 	@Override
@@ -274,16 +280,22 @@ public class PcodeByteBasedConstantPropagation
 					if (eval.isBottom()) {
 						return environment.bottom();
 					}
-					eval.value = 1L - eval.value;
-					return environment.putState(leftId, eval);
+					if (eval.isTop()) {
+						return environment;
+					}
+					return environment.putState(leftId,
+						new PcodeByteBasedConstantPropagation(1L - eval.value));
 				}
 				else if (right instanceof Identifier rightId) {
 					PcodeByteBasedConstantPropagation eval = eval(left, environment, src, oracle);
 					if (eval.isBottom()) {
 						return environment.bottom();
 					}
-					eval.value = 1L - eval.value;
-					return environment.putState(rightId, eval);
+					if (eval.isTop()) {
+						return environment;
+					}
+					return environment.putState(rightId,
+						new PcodeByteBasedConstantPropagation(1L - eval.value));
 				}
 			}
 		}

@@ -23,7 +23,7 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
-import org.jdom.Element;
+import org.jdom2.Element;
 
 import docking.ComponentProvider;
 import docking.DialogComponentProvider;
@@ -50,8 +50,9 @@ import ghidra.framework.plugintool.PluginTool;
 import ghidra.framework.plugintool.util.PluginException;
 import ghidra.framework.project.DefaultProjectManager;
 import ghidra.framework.protocol.ghidra.GhidraURL;
+import ghidra.program.database.ProgramBuilder;
 import ghidra.program.database.ProgramDB;
-import ghidra.program.model.data.FileDataTypeManager;
+import ghidra.program.model.dtarchive.FileDataTypeArchive;
 import ghidra.program.model.lang.*;
 import ghidra.program.model.listing.Program;
 import ghidra.program.util.DefaultLanguageService;
@@ -688,7 +689,7 @@ public class TestEnv {
 
 	public static ResourceFile findProvidedDataTypeArchive(String relativePathName) {
 		relativePathName = relativePathName.replace('\\', '/');
-		String suffix = FileDataTypeManager.SUFFIX;
+		String suffix = FileDataTypeArchive.SUFFIX;
 		if (!relativePathName.endsWith(suffix)) {
 			relativePathName = relativePathName + suffix;
 		}
@@ -728,7 +729,7 @@ public class TestEnv {
 		}
 
 		String baseName = relativePathName;
-		String suffix = FileDataTypeManager.SUFFIX;
+		String suffix = FileDataTypeArchive.SUFFIX;
 		if (relativePathName.toLowerCase().endsWith(suffix)) {
 			baseName = baseName.substring(0, baseName.length() - suffix.length());
 		}
@@ -1075,6 +1076,8 @@ public class TestEnv {
 		privateWaitForSwingRunnables();
 		programManager.disposeOpenPrograms();
 
+		ProgramBuilder.disposeAllBuilders();
+
 		if (gp.getProject() == null) {
 			throw new IllegalStateException("The TestEnv's GhidraProject has already been closed!");
 		}
@@ -1120,7 +1123,7 @@ public class TestEnv {
 				if (program.isClosed()) {
 					continue;
 				}
-				System.err.println("->" + projectName + " " + program.getName());
+				Msg.error(TestEnv.class, "->" + projectName + " " + program.getName());
 				printProgramConsumers(program);
 			}
 
@@ -1246,9 +1249,9 @@ public class TestEnv {
 
 	protected void printProgramConsumers(Program program) {
 		List<?> consumerList = (List<?>) AbstractGenericTest.getInstanceField("consumers", program);
-		System.err.println("\tConsumers for: " + program.getName());
+		Msg.error(this, "\tConsumers for: " + program.getName());
 		for (Object name : consumerList) {
-			System.err.println("\t->" + name);
+			Msg.error(this, "\t->" + name);
 		}
 	}
 

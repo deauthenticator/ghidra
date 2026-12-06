@@ -40,6 +40,28 @@ import util.CollectionUtils;
  * Repeatable comment for the code unit, any repeatable comments for the code units that this code
  * unit has references to, and possibly a comment indicating the data at a code unit that is
  * referenced by this code unit.
+ * 
+ *		 	 This section describes the various EOL comment types that may appear.  The user can 
+ *		 	 toggle which types are enabled.  The comments are displayed in the order listed below.
+ *		 	 
+ *		 	 EOL Types:
+ *		 	 
+ *		 	 	- EOL			- user end of line comment
+ *		 	 	
+ *		 	 	- Repeatable 	- user repeatable source comment *at the code unit* 
+ *		 	 	- Ref Repeatable- for every reference *from a code unit*, show the target: 
+ *		 	 					  	- address repeatable, 
+ *		 	 					  	- function repeatable, 
+ *		 	 					  	- code unit repeatable  
+ *		 	 					  	
+ * 		 	 	- Auto			- fabricated reference preview: 
+ *		 	 						- function, 
+ *		 	 						- indirect data pointer, 
+ *		 	 						- direct data access preview
+ *		 	 					*depending on the options, this typically do not appear when 
+ *		 	 					 repeatable comments exist
+ *		 	 					 
+ *		 	 	- Offcut 		- comments at addresses inside of a code unit
  */
 public class EolComments {
 
@@ -59,6 +81,7 @@ public class EolComments {
 	private boolean operandsShowReferences = false;
 
 	private int maxDisplayComments;
+	private boolean isTruncated;
 	private EolExtraCommentsOption extraCommentsOption;
 
 	public EolComments(CodeUnit cu, boolean operandsShowReferences, int maxDisplayComments,
@@ -67,6 +90,7 @@ public class EolComments {
 		this.operandsShowReferences = operandsShowReferences;
 		this.maxDisplayComments = maxDisplayComments;
 		this.extraCommentsOption = extraCommentsOption;
+
 		loadComments();
 	}
 
@@ -159,10 +183,11 @@ public class EolComments {
 	private void addStrings(Collection<String> from, Collection<String> to) {
 		int space = getAvailableSpace();
 		for (String item : from) {
-			to.add(item);
-			if (to.size() == space) {
+			if (to.size() >= space) {
+				isTruncated = from.size() > to.size();
 				return;
 			}
+			to.add(item);
 		}
 	}
 
@@ -655,11 +680,15 @@ public class EolComments {
 		return Collections.unmodifiableList(offcuts);
 	}
 
+	public boolean isTruncated() {
+		return isTruncated;
+	}
+
 	@Override
 	public String toString() {
 
 		StringBuilder buffy = new StringBuilder();
-		if (eols.isEmpty()) {
+		if (!eols.isEmpty()) {
 			buffy.append("EOLs: ").append(eols);
 		}
 

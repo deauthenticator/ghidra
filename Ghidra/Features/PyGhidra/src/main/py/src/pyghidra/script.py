@@ -22,7 +22,7 @@ import traceback
 from collections.abc import ItemsView, KeysView
 from importlib.machinery import ModuleSpec, SourceFileLoader
 from pathlib import Path
-from jpype import JClass, JImplementationFor
+from jpype import JClass, JImplementationFor, JException
 from typing import List
 
 
@@ -51,7 +51,8 @@ class _StaticMap(dict):
                 # this is necessary for completions on currentAddress, currentProgram, etc.
                 try:
                     return getattr(self.script, key)
-                except AttributeError:
+                except Exception:
+                    # getters like getFirstFunction() throw when there is no program
                     return res
             return res
         raise KeyError(key)
@@ -61,7 +62,9 @@ class _StaticMap(dict):
         return res if res is not _NO_ATTRIBUTE else default
 
     def __iter__(self):
-        yield from self.script
+        # Completions include the bean properties that regular iteration leaves out.
+        yield from dict.__iter__(self.script)
+        yield from dir(self.script._script)
 
     def keys(self):
         return KeysView(self)
@@ -99,6 +102,10 @@ class _PythonFieldExposer:
         except:
             logger = logging.getLogger(__name__)
             logger.error("Failed to add property customizations for %s", self, exc_info=1)
+
+
+class _ScriptPath(str):
+    """A uniquely identifiable script-directory entry in sys.path."""
 
 
 class _GhidraScriptModule:
@@ -194,7 +201,15 @@ class PyGhidraScript(dict):
 
     def __iter__(self):
         yield from super().__iter__()
-        yield from dir(self._script)
+        for name in dir(self._script):
+            attr = inspect.getattr_static(self._script, name, _NO_ATTRIBUTE)
+            # JPype bean properties may have no getter, or a getter that throws when
+            # there is no program (firstFunction, memoryBlocks, ...). Keep them out of
+            # iteration so debuggers inspecting globals don't evaluate them; they can
+            # still be read by name. Exposed fields use _JavaProperty and are kept.
+            if type(attr) is property:
+                continue
+            yield name
 
     def get_static(self, key):
         res = self.get(key, _NO_ATTRIBUTE)
@@ -235,7 +250,7 @@ class PyGhidraScript(dict):
 
         orig_argv = sys.argv
         orig_modules = sys.modules.copy()
-        script_root = str(Path(script_path).parent)
+        script_root = _ScriptPath(Path(script_path).parent)
 
         # honor the python safe_path flag introduced in 3.11
         safe_path = bool(getattr(sys.flags, "safe_path", 0))
@@ -255,27 +270,22 @@ class PyGhidraScript(dict):
                 spec.loader.exec_module(m)
             # pylint: disable=bare-except
             except:
-                # filter the traceback so that it stops at the script
-                exc_type, exc_value, exc_tb = sys.exc_info()
-                i = 0
-                tb = traceback.extract_tb(exc_tb)
-                for fs in tb:
-                    if fs.filename == script_path:
-                        break
-                    i += 1
-                ss = traceback.StackSummary.from_list(tb[i:])
-                e = traceback.TracebackException(exc_type, exc_value, exc_tb)
-                e.stack = ss
-                self._script.printerr(''.join(e.format()))
+                print_stacktrace(self._script, script_path)
+                raise
         finally:
             sys.argv = orig_argv
 
-            if Boolean.getBoolean("pyghidra.sys.modules.restore"):
+            if not Boolean.getBoolean("pyghidra.sys.modules.restore.disable"):
                 for k in list(set(sys.modules) - set(orig_modules)):
                     sys.modules.pop(k, None)
 
             if not safe_path:
-                sys.path.remove(script_root)
+                # The script may move or remove our entry, or add an equal path.
+                # Remove only the entry we inserted and preserve its other changes.
+                for index, entry in enumerate(sys.path):
+                    if entry is script_root:
+                        del sys.path[index]
+                        break
 
 
 def get_current_interpreter():
@@ -290,14 +300,14 @@ def get_current_interpreter():
     try:
         from ghidra.util import SystemUtilities
         from ghidra.framework.main import AppInfo
+        from ghidra.pyghidra import PyGhidraScriptProvider
 
         global _headless_interpreter
 
         if SystemUtilities.isInHeadlessMode():
             if _headless_interpreter is None:
                 # one hasn't been created yet so make one now
-                PyGhidraScriptProvider = JClass("ghidra.pyghidra.PyGhidraScriptProvider")
-                _headless_interpreter = PyGhidraScriptProvider.PyGhidraHeadlessScript()
+                _headless_interpreter = PyGhidraScriptProvider().getScriptInstance(None, None) # type: ignore
             return _headless_interpreter
 
         project = AppInfo.getActiveProject()
@@ -320,3 +330,22 @@ def get_current_interpreter():
 
     except ImportError:
         return None
+    
+    
+def print_stacktrace(script, script_path):
+    exc_type, exc_value, exc_tb = sys.exc_info()
+    i = 0
+    tb = traceback.extract_tb(exc_tb)
+    for fs in tb:
+        if fs.filename == script_path:
+            break
+        i += 1
+    ss = traceback.StackSummary.from_list(tb[i:])
+    te = traceback.TracebackException(exc_type, exc_value, exc_tb)
+    te.stack = ss
+    output = ''.join(te.format())
+    if isinstance(exc_type, JException):
+        # Remove the first line of the Java stack trace...it's already output
+        output += exc_value.stacktrace().partition('\n')[2]
+    script.printerr(output)
+

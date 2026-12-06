@@ -26,6 +26,9 @@ function Add-Gdb-Init-Args {
 	$ArgList.Value+=("-ex", "`"python if not 'ghidragdb' in locals(): exit(253)`"")
 	$ArgList.Value+=("-ex", "`"set architecture $Env:OPT_ARCH`"")
 	$ArgList.Value+=("-ex", "`"set endian $Env:OPT_ENDIAN`"")
+	if ("$Env:OPT_GDB_ARGS" -ne "") {
+		$ArgList.Value+=($Env:OPT_GDB_ARGS)
+	}
 }
 
 function Add-Gdb-Image-And-Args {
@@ -83,7 +86,7 @@ function Compute-Gdb-Remote-Args {
 
 	$arglist = @("`"$Env:OPT_GDB_PATH`"")
 	Add-Gdb-Init-Args -ArgList ([ref]$arglist)
-	Add-Gdb-Image-And-Args -ArgList ([ref]$arglist) -TargetImge $TargetImage -TargetArgs ""
+	Add-Gdb-Image-And-Args -ArgList ([ref]$arglist) -TargetImage $TargetImage -TargetArgs ""
 	$arglist+=("-ex", "`"echo Connecting to $TargetCx\n`"")
 	$arglist+=("-ex", "`"target $TargetCx`"")
 	Add-Gdb-Connect-And-Sync -ArgList ([ref]$arglist) -Address $RmiAddress

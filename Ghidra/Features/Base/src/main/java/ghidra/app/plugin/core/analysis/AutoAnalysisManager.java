@@ -4,9 +4,9 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *      http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -232,6 +232,7 @@ public class AutoAnalysisManager {
 		analyzer.optionsChanged(options.getOptions(analyzer.getName()), getProgram());
 
 		OneShotAnalysisCommand cmd = new OneShotAnalysisCommand(analyzer, set, log);
+		addListener(cmd);
 		schedule(cmd, analyzer.getPriority().priority());
 	}
 
@@ -648,10 +649,13 @@ public class AutoAnalysisManager {
 
 		private long timeAccumulator;
 		private long startTime;
+		private MessageLog messageLog;
 
-		AnalysisTaskWrapper(BackgroundCommand<Program> task, int taskPriority) {
+		AnalysisTaskWrapper(BackgroundCommand<Program> task, int taskPriority,
+				MessageLog messageLog) {
 			this.task = task;
 			this.taskPriority = taskPriority;
+			this.messageLog = messageLog;
 		}
 
 		void run(Program p, TaskMonitor monitor) {
@@ -664,12 +668,7 @@ public class AutoAnalysisManager {
 					throw th;
 				}
 				if (!p.isClosed() && !p.hasTerminatedTransaction()) {
-					String msg = th.getMessage();
-					if (msg == null) {
-						msg = "";
-					}
-					Msg.showError(this, null, "Analyzer Error",
-						"Analysis Task: " + task.getName() + " - " + msg, th);
+					messageLog.appendException(th);
 				}
 			}
 			long timeDiff = timeAccumulator + (System.currentTimeMillis() - startTime);
@@ -805,7 +804,7 @@ public class AutoAnalysisManager {
 			return null;
 		}
 		int nextTaskPriority = queue.getFirstPriority();
-		return new AnalysisTaskWrapper(queue.removeFirst(), nextTaskPriority);
+		return new AnalysisTaskWrapper(queue.removeFirst(), nextTaskPriority, log);
 	}
 
 	public void addListener(AutoAnalysisManagerListener listener) {
@@ -1183,18 +1182,15 @@ public class AutoAnalysisManager {
 	}
 
 	/**
-	 * Get the time taken by a named task
-	 * The names of tasks that have run can be retrieved using getTimedTasks
+	 * {@return the time taken by a named task, or {@code -1} if the named task could not be found}
+	 * <p>
+	 * The names of tasks that have run can be retrieved using {@link #getTimedTasks()}.
+	 * 
 	 * @param map the times by task names
 	 * @param taskName the task name
-	 * @return the time taken by a named task
 	 */
 	public long getTaskTime(Map<String, Long> map, String taskName) {
-		Long time = map.get(taskName);
-		if (time == null) {
-			return -1;
-		}
-		return time.longValue();
+		return map.getOrDefault(taskName, -1L);
 	}
 
 	/**
@@ -1249,9 +1245,7 @@ public class AutoAnalysisManager {
 			long taskTime = getTaskTime(timedTasks, element);
 			double totalTime = taskTime / 1000.00;
 
-			String partTime = (((int) (totalTime * 1000.0)) % 1000) + "";
-			String secString =
-				((int) totalTime) + "." + "000".substring(partTime.length()) + partTime + " secs";
+			String secString = String.format("%.3f secs", totalTime);
 			int testLen = element.length() + secString.length();
 			if (testLen > spacer.length()) {
 				testLen = spacer.length() - 5;
@@ -1528,7 +1522,7 @@ public class AutoAnalysisManager {
 		}
 
 		@Override
-		public void checkCanceled() throws CancelledException {
+		public void checkCancelled() throws CancelledException {
 			primaryMonitor.checkCancelled();
 			secondaryMonitor.checkCancelled();
 		}
@@ -1557,7 +1551,7 @@ public class AutoAnalysisManager {
 
 		@Override
 		public void removeCancelledListener(CancelledListener listener) {
-			primaryMonitor.addCancelledListener(listener);
+			primaryMonitor.removeCancelledListener(listener);
 		}
 
 		@Override
@@ -1572,7 +1566,7 @@ public class AutoAnalysisManager {
 		}
 
 		@Override
-		public void clearCanceled() {
+		public void clearCancelled() {
 			primaryMonitor.clearCancelled();
 			secondaryMonitor.clearCancelled();
 		}

@@ -4,9 +4,9 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *      http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -17,6 +17,7 @@ package docking.widgets.list;
 
 import java.awt.*;
 import java.awt.event.*;
+import java.util.ArrayList;
 
 import javax.swing.*;
 import javax.swing.border.*;
@@ -27,14 +28,14 @@ import javax.swing.event.ListSelectionListener;
  * @param <T> The type for the items in this list
  */
 public class ListPanel<T> extends JPanel {
-	private static final long serialVersionUID = 1L;
 
 	private static final String DEFAULT_WARNING = "You must first select an item from the list.";
+
 	private ListSelectionListener listSelectionListener;
 	private ActionListener doubleClickActionListener;
 	private MouseListener mouseListener;
 	private KeyListener keyListener;
-	private JScrollPane scrollpane;
+	private JScrollPane scrollPane;
 	private JList<T> list;
 
 	/**
@@ -56,13 +57,13 @@ public class ListPanel<T> extends JPanel {
 			}
 		};
 
-		scrollpane = new JScrollPane(list);
+		scrollPane = new JScrollPane(list);
 
 		// the next two lines of code cause the scroll bar not to work properly
 		// list.setBorder(emptyborder);
 		// scrollpane.setBorder(compoundborder);
 
-		add(scrollpane, BorderLayout.CENTER);
+		add(scrollPane, BorderLayout.CENTER);
 
 		list.addMouseListener(new MouseAdapter() {
 			@Override
@@ -140,6 +141,15 @@ public class ListPanel<T> extends JPanel {
 	}
 
 	/**
+	 * Returns the item at the given index.
+	 * @param index the index.
+	 * @return the item.
+	 */
+	public T getValueAt(int index) {
+		return list.getModel().getElementAt(index);
+	}
+
+	/**
 	 * Get the index of the selected item in the list.
 	 * @return the index of the selected item in the list.
 	 */
@@ -171,13 +181,19 @@ public class ListPanel<T> extends JPanel {
 		return list.getSelectedValuesList();
 	}
 
-	/** 
-	 * replaces the list contents with the new list.
-	 * @param dataList the new list for the contents.
+	/**
+	 * {@return all values in the list}
 	 */
-	public void refreshList(T[] dataList) {
-		list.setListData(dataList);
-		list.clearSelection();
+	public java.util.List<T> getValues() {
+
+		java.util.List<T> results = new ArrayList<>();
+		ListModel<T> model = list.getModel();
+		int n = model.getSize();
+		for (int i = 0; i < n; i++) {
+			T t = model.getElementAt(i);
+			results.add(t);
+		}
+		return results;
 	}
 
 	/**
@@ -186,6 +202,7 @@ public class ListPanel<T> extends JPanel {
 	 */
 	public void setListData(T[] data) {
 		list.setListData(data);
+		list.clearSelection();
 	}
 
 	/**
@@ -202,7 +219,7 @@ public class ListPanel<T> extends JPanel {
 	 * @return the list model for the list.
 	 */
 	public ListModel<T> getListModel() {
-		return (list.getModel());
+		return list.getModel();
 	}
 
 	/**
@@ -294,41 +311,11 @@ public class ListPanel<T> extends JPanel {
 	}
 
 	/**
-	 * Simple test for ListPanel class.
-	 * @param args test args not used
+	 * Returns the index in the list of of the given point.
+	 * @param point the point 
+	 * @return the index
 	 */
-	public static void main(String[] args) {
-
-		try {
-			UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-
-		}
-		catch (Exception exc) {
-			System.out.println("Error loading L&F: " + exc);
-		}
-
-		final JFrame frame = new JFrame("ListPanel");
-		frame.getContentPane().setLayout(new GridLayout(1, 1));
-
-		final ListPanel<String> lbp = new ListPanel<>();
-		final DefaultListModel<String> listModel = new DefaultListModel<>();
-		frame.getContentPane().add(lbp);
-		frame.addWindowListener(new WindowAdapter() {
-			@Override
-			public void windowClosing(WindowEvent e) {
-				System.exit(0);
-			}
-		});
-
-		listModel.addElement("Ellen");
-		listModel.addElement("Bill");
-		listModel.addElement("Mike");
-		listModel.addElement("Dennis");
-		lbp.setListModel(listModel);
-		lbp.setListTitle("Developers");
-
-		frame.pack();
-		frame.setVisible(true);
+	public int locationToIndex(Point point) {
+		return list.locationToIndex(point);
 	}
-
 }

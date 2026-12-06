@@ -58,6 +58,7 @@ public class LaunchSupport {
 
 		// Validate command line arguments
 		if (args.length < 2 || args.length > 4) {
+			// Logging has not been initialized and is not available to use
 			System.err.println("LaunchSupport expected 2 to 4 arguments but got " + args.length);
 			System.exit(exitCode);
 		}
@@ -124,7 +125,7 @@ public class LaunchSupport {
 			}
 		}
 		catch (Exception e) {
-			System.err.println(e.getMessage());
+			e.printStackTrace(System.err);
 		}
 
 		System.exit(exitCode);
@@ -297,7 +298,15 @@ public class LaunchSupport {
 				!GraphicsEnvironment.isHeadless() && !(javaFinder instanceof MacJavaFinder);
 			System.out.print("Enter path to " + javaName + " home directory");
 			System.out.print(supportsDialog ? " (ENTER for dialog): " : ": ");
-			String line = in.readLine().trim();
+			String line = in.readLine();
+			if (line == null) {
+				// End of stream: no interactive console (e.g., stdin redirected or closed)
+				System.out.println();
+				System.out.println("No input available. Set JAVA_HOME or the JAVA_HOME_OVERRIDE " +
+					"launch property to a supported " + javaName + " " + javaRange + " directory.");
+				return EXIT_FAILURE;
+			}
+			line = line.trim();
 			if (supportsDialog && line.isEmpty()) {
 				System.out.println("Opening selection dialog...");
 				JFileChooser chooser = new JFileChooser();

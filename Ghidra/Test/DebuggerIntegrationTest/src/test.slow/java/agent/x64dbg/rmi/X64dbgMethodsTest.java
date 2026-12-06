@@ -15,8 +15,11 @@
  */
 package agent.x64dbg.rmi;
 
-import static org.hamcrest.Matchers.*;
-import static org.junit.Assert.*;
+import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 
 import java.util.*;
 
@@ -48,8 +51,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			start(conn, null);
 
 			RemoteMethod evaluate = conn.getMethod("evaluate");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/noname")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/noname")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 				assertEquals("11",
 					evaluate.invoke(Map.ofEntries(
 						Map.entry("session", tb.obj("Sessions[0]")),
@@ -77,7 +80,7 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			conn.execute("ghidra_trace_kill()");
 			conn.execute("util.terminate_session()");
 		}
-		try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
+		try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
 			// Just confirm it's present
 		}
 	}
@@ -91,8 +94,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 
 			RemoteMethod refreshAvailable = conn.getMethod("refresh_available");
 			conn.execute("util.terminate_session()");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/noname")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/noname")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 				TraceObject available = Objects.requireNonNull(tb.objAny0("Sessions[].Available"));
 
 				refreshAvailable.invoke(Map.of("node", available));
@@ -114,17 +117,19 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod refreshBreakpoints = conn.getMethod("refresh_breakpoints");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				conn.execute("pc = util.get_pc()");
 				clearBreakpoints(conn);
-				
+
 				conn.execute("util.dbg.client.set_breakpoint(address_or_symbol=pc)");
-				conn.execute("util.dbg.client.set_hardware_breakpoint(address_or_symbol=pc+4, bp_type=HardwareBreakpointType.x)");
+				conn.execute(
+					"util.dbg.client.set_hardware_breakpoint(address_or_symbol=pc+4, bp_type=HardwareBreakpointType.x)");
 				txPut(conn, "breakpoints");
 				TraceObject breakpoints =
-					Objects.requireNonNull(tb.objAny0("Sessions[].Processes[].Debug.Software Breakpoints"));
+					Objects.requireNonNull(
+						tb.objAny0("Sessions[].Processes[].Debug.Software Breakpoints"));
 				refreshBreakpoints.invoke(Map.of("node", breakpoints));
 
 				clearBreakpoints(conn);
@@ -161,17 +166,21 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "all");
 
 			RemoteMethod refreshProcWatchpoints = conn.getMethod("refresh_breakpoints");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				conn.execute("pc = util.get_pc()");
 				clearBreakpoints(conn);
-				
-				conn.execute("util.dbg.client.set_hardware_breakpoint(address_or_symbol=pc, bp_type=HardwareBreakpointType.x)");
-				conn.execute("util.dbg.client.set_hardware_breakpoint(address_or_symbol=pc+4, bp_type=HardwareBreakpointType.r)");
-				conn.execute("util.dbg.client.set_hardware_breakpoint(address_or_symbol=pc+8, bp_type=HardwareBreakpointType.w)");
+
+				conn.execute(
+					"util.dbg.client.set_hardware_breakpoint(address_or_symbol=pc, bp_type=HardwareBreakpointType.x)");
+				conn.execute(
+					"util.dbg.client.set_hardware_breakpoint(address_or_symbol=pc+4, bp_type=HardwareBreakpointType.r)");
+				conn.execute(
+					"util.dbg.client.set_hardware_breakpoint(address_or_symbol=pc+8, bp_type=HardwareBreakpointType.w)");
 				TraceObject locations =
-					Objects.requireNonNull(tb.objAny0("Sessions[].Processes[].Debug.Hardware Breakpoints"));
+					Objects.requireNonNull(
+						tb.objAny0("Sessions[].Processes[].Debug.Hardware Breakpoints"));
 				refreshProcWatchpoints.invoke(Map.of("node", locations));
 
 				clearBreakpoints(conn);
@@ -208,8 +217,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txCreate(conn, "Sessions[0].Processes");
 
 			RemoteMethod refreshProcesses = conn.getMethod("refresh_processes");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 				TraceObject processes = Objects.requireNonNull(tb.objAny0("Sessions[].Processes"));
 
 				refreshProcesses.invoke(Map.of("node", processes));
@@ -232,8 +241,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "all");
 
 			RemoteMethod refreshEnvironment = conn.getMethod("refresh_environment");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 				TraceObject env =
 					Objects.requireNonNull(tb.objAny0("Sessions[].Processes[].Environment"));
 
@@ -256,8 +265,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod refreshThreads = conn.getMethod("refresh_threads");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				TraceObject proc = tb.objAny0("Sessions[].Processes[]");
 				TraceObject threads = fakeEmpty(proc, "Threads");
@@ -281,8 +290,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			conn.execute("ghidra_trace_txcommit()");
 
 			RemoteMethod refreshRegisters = conn.getMethod("refresh_registers");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				conn.execute("util.dbg.cmd('rax=0xdeadbeef')");
 
@@ -307,8 +316,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod refreshMappings = conn.getMethod("refresh_mappings");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				TraceObject proc = tb.objAny0("Sessions[].Processes[]");
 				TraceObject memory = fakeEmpty(proc, "Memory");
@@ -340,8 +349,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod refreshModules = conn.getMethod("refresh_modules");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				TraceObject proc = tb.objAny0("Sessions[].Processes[]");
 				TraceObject modules = fakeEmpty(proc, "Modules");
@@ -364,8 +373,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod activateThread = conn.getMethod("activate_thread");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				txPut(conn, "threads");
 
@@ -395,8 +404,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod removeProcess = conn.getMethod("remove_process");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/netstat.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/NETSTAT.EXE")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				TraceObject proc2 = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[]"));
 				removeProcess.invoke(Map.of("process", proc2));
@@ -417,8 +426,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 				txPut(conn, "available");
 
 				RemoteMethod attachObj = conn.getMethod("attach_obj");
-				try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/noname")) {
-					tb = new ToyDBTraceBuilder((Trace) mdo.get());
+				try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/noname")) {
+					tb = new ToyDBTraceBuilder(mdo.get());
 					TraceObject target = Objects.requireNonNull(tb.obj(
 						"Sessions[0].Available[%d]".formatted(dproc.pid)));
 					attachObj.invoke(Map.ofEntries(
@@ -441,15 +450,16 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 				txPut(conn, "available");
 
 				RemoteMethod attachPid = conn.getMethod("attach_pid");
-				try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/noname")) {
-					tb = new ToyDBTraceBuilder((Trace) mdo.get());
+				try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/noname")) {
+					tb = new ToyDBTraceBuilder(mdo.get());
 					Objects.requireNonNull(tb.obj(
 						"Sessions[0].Available[%d]".formatted(dproc.pid)));
 					try {
 						attachPid.invoke(Map.ofEntries(
 							Map.entry("session", tb.obj("Sessions[0]")),
 							Map.entry("pid", dproc.pid)));
-					} catch (Exception e) {
+					}
+					catch (Exception e) {
 						// IGNORE
 					}
 
@@ -469,8 +479,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod detach = conn.getMethod("detach");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/netstat.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/NETSTAT.EXE")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				TraceObject proc = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[]"));
 				detach.invoke(Map.of("process", proc));
@@ -478,7 +488,7 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 				String out = conn.executeCapture("print(list(util.process_list0()))");
 				conn.execute("util.terminate_session()");
 
-				assertThat(out, containsString("python.exe"));
+				assertEquals(out, "[]\n");
 			}
 		}
 	}
@@ -490,8 +500,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod launch = conn.getMethod("launch");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/noname")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/noname")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				launch.invoke(Map.ofEntries(
 					Map.entry("Session", tb.obj("Sessions[0]")),
@@ -516,8 +526,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod kill = conn.getMethod("kill");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				TraceObject proc = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[]"));
 				kill.invoke(Map.of("process", proc));
@@ -540,8 +550,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 
 			RemoteMethod go = conn.getMethod("go");
 			RemoteMethod interrupt = conn.getMethod("interrupt");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				TraceObject proc = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[]"));
 
@@ -566,8 +576,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod stepInto = conn.getMethod("step_into");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 				txPut(conn, "threads");
 
 				TraceObject thread =
@@ -602,8 +612,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod stepOver = conn.getMethod("step_over");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 				txPut(conn, "threads");
 
 				TraceObject thread =
@@ -634,8 +644,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 
 			RemoteMethod stepInto = conn.getMethod("step_into");
 			RemoteMethod stepOut = conn.getMethod("step_out");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 				txPut(conn, "threads");
 
 				TraceObject thread =
@@ -653,7 +663,7 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 				stepInto.invoke(Map.of("thread", thread));
 				long pc = getAddressAtOffset(conn, 0);
 				conn.execute("util.terminate_session()");
-				
+
 				assertEquals(pcNext, pc);
 			}
 		}
@@ -666,19 +676,20 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod breakAddress = conn.getMethod("break_address");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
 				TraceObject proc = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[]"));
 				long address = getAddressAtOffset(conn, 0);
 				breakAddress.invoke(Map.of("process", proc, "address", tb.addr(address)));
 
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpNormal)))");
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpNormal)))");
 
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
-				
+
 				assertThat(out, containsString(Long.toHexString(address)));
 			}
 		}
@@ -691,13 +702,14 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod breakExpression = conn.getMethod("break_expression");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
 				breakExpression.invoke(Map.of("expression", "CreateFileW"));
 
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpNormal)))");
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpNormal)))");
 
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
@@ -714,8 +726,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod breakAddress = conn.getMethod("break_hw_address");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				TraceObject proc = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[]"));
 
@@ -723,11 +735,12 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 				long address = getAddressAtOffset(conn, 0);
 				breakAddress.invoke(Map.of("process", proc, "address", tb.addr(address)));
 
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
-				
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
+
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
-				
+
 				assertThat(out, containsString(Long.toString(address)));
 			}
 		}
@@ -740,17 +753,18 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod breakExpression = conn.getMethod("break_hw_expression");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
 				breakExpression.invoke(Map.of("expression", "CreateFileW"));
 
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
 
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
-				
+
 				assertThat(out, containsString("kernel32.dll"));
 			}
 		}
@@ -763,20 +777,21 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod breakAddr = conn.getMethod("break_read_address");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
-				
+
 				TraceObject proc = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[]"));
 				long address = getAddressAtOffset(conn, 0);
 				breakAddr.invoke(Map.of("process", proc, "address", tb.addr(address), "size", 1L));
 
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
 
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
-				
+
 				assertThat(out, containsString("%d".formatted(address)));
 				assertThat(out, containsString("hwSize=0"));
 				assertThat(out, containsString("typeEx=0"));
@@ -791,18 +806,19 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod breakExpression = conn.getMethod("break_read_expression");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
 				breakExpression.invoke(Map.of("expression", "CreateFileW"));
 				long address = getAddressAtOffset(conn, 0);
 
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
 
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
-				
+
 				assertThat(out, containsString("kernel32.dll"));
 				assertThat(out, containsString("hwSize=0"));
 				assertThat(out, containsString("typeEx=0"));
@@ -817,8 +833,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod breakAddr = conn.getMethod("break_write_address");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
 
@@ -826,11 +842,12 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 				long address = getAddressAtOffset(conn, 0);
 				breakAddr.invoke(Map.of("process", proc, "address", tb.addr(address), "size", 1L));
 
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
 
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
-				
+
 				assertThat(out, containsString("%d".formatted(address)));
 				assertThat(out, containsString("hwSize=0"));
 				assertThat(out, containsString("typeEx=1"));
@@ -845,19 +862,20 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod breakExpression = conn.getMethod("break_write_expression");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
 
 				breakExpression.invoke(Map.of("expression", "CreateFileW"));
 				long address = getAddressAtOffset(conn, 0);
 
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpHardware)))");
 
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
-				
+
 				assertThat(out, containsString("kernel32.dll"));
 				assertThat(out, containsString("hwSize=0"));
 				assertThat(out, containsString("typeEx=1"));
@@ -872,20 +890,21 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod breakAddr = conn.getMethod("break_access_address");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
 				TraceObject proc = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[]"));
 				long address = getAddressAtOffset(conn, 0);
 				breakAddr.invoke(Map.of("process", proc, "address", tb.addr(address)));
 
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpMemory)))");
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpMemory)))");
 
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
 
-				assertThat(out, containsString("%d".formatted(address).substring(0,6)));  // page boundary
+				assertThat(out, containsString("%d".formatted(address).substring(0, 6)));  // page boundary
 				assertThat(out, containsString("hwSize=0"));
 				assertThat(out, containsString("typeEx=0"));
 			}
@@ -899,19 +918,20 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 			txPut(conn, "processes");
 
 			RemoteMethod breakExpression = conn.getMethod("break_access_expression");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
 				breakExpression.invoke(Map.of("expression", "CreateFileW"));
 				long address = getAddressAtOffset(conn, 0);
 
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpMemory)))");
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpMemory)))");
 
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
-				
-				assertThat(out, containsString("kernel32.dll"));  
+
+				assertThat(out, containsString("kernel32.dll"));
 				assertThat(out, containsString("hwSize=0"));
 				assertThat(out, containsString("typeEx=0"));
 			}
@@ -926,26 +946,27 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 
 			RemoteMethod breakAddress = conn.getMethod("break_address");
 			RemoteMethod toggleBreakpoint = conn.getMethod("toggle_breakpoint");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
-				
+
 				long address = getAddressAtOffset(conn, 0);
 				TraceObject proc = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[]"));
 				breakAddress.invoke(Map.of("process", proc, "address", tb.addr(address)));
 
 				txPut(conn, "breakpoints");
 				TraceObject bpt = Objects
-						.requireNonNull(tb.objAny0("Sessions[].Processes[].Debug.Software Breakpoints[]"));
+						.requireNonNull(
+							tb.objAny0("Sessions[].Processes[].Debug.Software Breakpoints[]"));
 
 				toggleBreakpoint.invoke(Map.of("breakpoint", bpt, "enabled", false));
 
 				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(0)))");
-				
+
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
-				
+
 				assertThat(out, containsString("enabled=False"));
 			}
 		}
@@ -959,24 +980,26 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 
 			RemoteMethod breakAddress = conn.getMethod("break_address");
 			RemoteMethod deleteBreakpoint = conn.getMethod("delete_breakpoint");
-			try (ManagedDomainObject mdo = openDomainObject("/New Traces/x64dbg/notepad.exe")) {
-				tb = new ToyDBTraceBuilder((Trace) mdo.get());
+			try (ManagedDomainObject<Trace> mdo = openTrace("/New Traces/x64dbg/notepad.exe")) {
+				tb = new ToyDBTraceBuilder(mdo.get());
 
 				clearBreakpoints(conn);
-				
+
 				long address = getAddressAtOffset(conn, 0);
 				TraceObject proc = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[]"));
 				breakAddress.invoke(Map.of("process", proc, "address", tb.addr(address)));
 
 				txPut(conn, "breakpoints");
-				TraceObject bpt = Objects.requireNonNull(tb.objAny0("Sessions[].Processes[].Debug.Software Breakpoints[]"));
+				TraceObject bpt = Objects.requireNonNull(
+					tb.objAny0("Sessions[].Processes[].Debug.Software Breakpoints[]"));
 
 				deleteBreakpoint.invoke(Map.of("breakpoint", bpt));
-				String out = conn.executeCapture("print(list(util.dbg.client.get_breakpoints(BreakpointType.BpNormal)))");
+				String out = conn.executeCapture(
+					"print(list(util.dbg.client.get_breakpoints(BreakpointType.BpNormal)))");
 
 				clearBreakpoints(conn);
 				conn.execute("util.terminate_session()");
-				
+
 				assertThat(out, containsString("[]"));
 			}
 		}
@@ -994,7 +1017,8 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 		conn.execute("ghidra_trace_txstart('Tx-put %s')".formatted(obj));
 		try {
 			conn.execute("ghidra_trace_put_%s()".formatted(obj));
-		} catch (Exception e) {
+		}
+		catch (Exception e) {
 			// IGNORE
 		}
 		conn.execute("ghidra_trace_txcommit()");
@@ -1013,7 +1037,7 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 	private String getInstAtOffset(PythonAndConnection conn, int offset) {
 		String inst = "print(util.get_inst(util.get_pc()+" + offset + "))";
 		String ret = conn.executeCapture(inst).strip();
-		ret = ret.substring(ret.indexOf("'")+1);  
+		ret = ret.substring(ret.indexOf("'") + 1);
 		return ret.substring(0, ret.indexOf("'"));
 	}
 
@@ -1021,7 +1045,7 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 		String instSize = "print(util.get_inst(util.get_pc()+" + offset + "))";
 		String ret = conn.executeCapture(instSize).strip();
 		ret = ret.substring(ret.indexOf("instr_size"));
-		return ret.substring(ret.indexOf("=")+1, ret.indexOf(" "));
+		return ret.substring(ret.indexOf("=") + 1, ret.indexOf(" "));
 	}
 
 	private long getAddressAtOffset(PythonAndConnection conn, int offset) {
@@ -1033,6 +1057,6 @@ public class X64dbgMethodsTest extends AbstractX64dbgTraceRmiTest {
 	private void clearBreakpoints(PythonAndConnection conn) {
 		conn.execute("util.dbg.client.clear_breakpoint(None)");
 		conn.execute("util.dbg.client.clear_hardware_breakpoint(None)");
-		conn.execute("util.dbg.client.clear_memory_breakpoint(None)");	
+		conn.execute("util.dbg.client.clear_memory_breakpoint(None)");
 	}
 }

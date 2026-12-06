@@ -22,7 +22,8 @@ import ghidra.app.services.*;
 import ghidra.app.util.demangler.*;
 import ghidra.app.util.importer.MessageLog;
 import ghidra.program.model.address.*;
-import ghidra.program.model.listing.*;
+import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.Program;
 import ghidra.program.model.symbol.*;
 import ghidra.util.exception.CancelledException;
 import ghidra.util.task.TaskMonitor;
@@ -87,9 +88,9 @@ public abstract class AbstractDemanglerAnalyzer extends AbstractAnalyzer {
 		// Demangle external symbols after memory symbols.
 		// This is done to compensate for cases where the mangled name on externals may be lost
 		// after demangling when an alternate Ordinal symbol exists.  The external mangled
-		// name is helpful in preserving thunk relationships when a mangled symbols have been
-		// placed on a thunk.  It is assumed that analyzer is presented with entire
-		// EXTERNAL space in set (all or none).
+		// name is helpful in preserving thunk relationships when mangled symbols have been
+		// placed on a thunk.  It is assumed that this analyzer is presented with the entire
+		// EXTERNAL space in the given set (all or none).
 		boolean demangleExternals = set.contains(EXTERNAL_SET.getMinAddress());
 		if (demangleExternals) {
 			set = set.subtract(EXTERNAL_SET);
@@ -126,50 +127,41 @@ public abstract class AbstractDemanglerAnalyzer extends AbstractAnalyzer {
 			throws CancelledException {
 
 		int count = initialCount;
-		SymbolTable symbolTable = program.getSymbolTable();
-		// TODO: iterator will continually need to reinitialize due to symbol changes
-		//       consider copying primary symbols to alt storage for iteration
-		SymbolIterator it = symbolTable.getPrimarySymbolIterator(set, true);
+
+		SymbolAddressIterator it = new SymbolAddressIterator(program, set, 1000);
 		while (it.hasNext()) {
+
 			monitor.checkCancelled();
 
 			if (++count % 100 == 0) {
-				monitor.setMessage(getName() + " - " + count + " symbols");
+				monitor.setMessage("%s - %s symbols".formatted(getName(), count));
 			}
 
-			Symbol symbol = it.next();
-			if (skipSymbol(symbol)) {
-				continue;
-			}
-
-			Address address = symbol.getAddress();
-			MangledContext mangledContext = createMangledContext(program, options, symbol);
-			DemangledObject demangled = demangle(mangledContext, log);
-			if (demangled != null) {
-				apply(mangledContext, demangled, log, monitor);
-				continue;
-			}
-
-			// Only attempt to demangle a non-primary symbol if primary is imported and will
-			// not demangle.
-			if (symbol.getSource() != SourceType.IMPORTED) {
-				continue;
-			}
-
-			for (Symbol altSym : symbolTable.getSymbols(address)) {
-				if (altSym.isPrimary() || skipSymbol(altSym)) {
-					continue;
-				}
-				mangledContext = createMangledContext(program, options, altSym);
-				demangled = demangle(mangledContext, log);
-				if (demangled != null) {
-					apply(mangledContext, demangled, log, monitor);
-					break;
-				}
-			}
-
+			Address address = it.next();
+			demangleSymbols(program, address, options, log, monitor);
 		}
+
 		return count;
+	}
+
+	private void demangleSymbols(Program program, Address address, DemanglerOptions options,
+			MessageLog log, TaskMonitor monitor) {
+
+		// Note: the primary symbol will be handled first, as it is first in the symbols array
+		SymbolTable symbolTable = program.getSymbolTable();
+		Symbol[] symbols = symbolTable.getSymbols(address);
+		for (Symbol symbol : symbols) {
+
+			if (!skipSymbol(symbol)) {
+
+				MangledContext mangledContext =
+					createMangledContext(program, options, symbol);
+				DemangledObject demangled = demangle(mangledContext, log);
+				if (demangled != null) {
+					apply(mangledContext, demangled, true, log, monitor);
+				}
+			}
+		}
 	}
 
 	/**
@@ -207,20 +199,14 @@ public abstract class AbstractDemanglerAnalyzer extends AbstractAnalyzer {
 			return true;
 		}
 
-		// Only demangle global or external symbols when directly parented to a Library namespace
+		// assume mangled symbols are always in the global namespace
 		Namespace parentNamespace = symbol.getParentNamespace();
-		if (symbol.isExternal()) {
-			if (!(parentNamespace instanceof Library)) {
-				return true;
-			}
-		}
-		else if (!parentNamespace.isGlobal()) {
+		if (!parentNamespace.isGlobal()) {
 			return true;
 		}
 
 		// Someone has already added arguments or return to the function signature.
-		// Treatment of thunks must be handled later since thunk relationship may
-		// need to be broken
+		// Thunks must be handled later since thunk relationship may need to be broken.
 		if (symbol.getSymbolType() == SymbolType.FUNCTION) {
 			Function function = (Function) symbol.getObject();
 			if (!function.isThunk() &&
@@ -266,15 +252,17 @@ public abstract class AbstractDemanglerAnalyzer extends AbstractAnalyzer {
 		}
 		catch (Throwable e) {
 
-			if (e instanceof DemangledException) {
-				if (((DemangledException) e).isInvalidMangledName()) {
-					//ignore invalid names, consider as not an error
-					return null;
+			if (e instanceof DemangledException de) {
+				if (de.isInvalidMangledName()) {
+					return null; // ignore invalid names, consider as not an error
 				}
 			}
 
-			log.appendMsg(getName(), "Unable to demangle symbol: " + mangledContext.getMangled() +
-				" at " + mangledContext.getAddress() + ".  Message: " + e.getMessage());
+			String mangled = mangledContext.getMangled();
+			Address addr = mangledContext.getAddress();
+			String msg = e.getMessage();
+			log.appendMsg(
+				"Unable to demangle symbol: %s at %s.  Message: %s".formatted(mangled, addr, msg));
 			return null;
 		}
 
@@ -286,21 +274,28 @@ public abstract class AbstractDemanglerAnalyzer extends AbstractAnalyzer {
 	 *
 	 * @param mangledContext the mangled context
 	 * @param demangled the demangled object
-	 * @param log the error log
+	 * @param isPrimary true if the symbol being demangle is the primary symbol
+	 * @param log the error log	 
 	 * @param monitor the task monitor
 	 */
-	protected void apply(MangledContext mangledContext, DemangledObject demangled, MessageLog log,
-			TaskMonitor monitor) {
+	protected void apply(MangledContext mangledContext, DemangledObject demangled,
+			boolean isPrimary, MessageLog log, TaskMonitor monitor) {
+
+		demangled.setPrimary(isPrimary);
+
+		Program program = mangledContext.getProgram();
+		Address addr = mangledContext.getAddress();
+		DemanglerOptions options = mangledContext.getOptions();
 		try {
-			if (demangled.applyTo(mangledContext.getProgram(), mangledContext.getAddress(),
-				mangledContext.getOptions(), monitor)) {
+			if (demangled.applyTo(program, addr, options, monitor)) {
 				return;
 			}
+
 			String errorString = demangled.getErrorMessage();
-			logApplyErrorMessage(log, demangled, mangledContext.getAddress(), null, errorString);
+			logApplyErrorMessage(log, demangled, addr, null, errorString);
 		}
 		catch (Exception e) {
-			logApplyErrorMessage(log, demangled, mangledContext.getAddress(), e, null);
+			logApplyErrorMessage(log, demangled, addr, e, null);
 		}
 
 	}

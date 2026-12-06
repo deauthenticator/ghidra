@@ -17,6 +17,7 @@ package ghidra.trace.database.symbol;
 
 import java.io.IOException;
 import java.util.Collection;
+import java.util.List;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.stream.Stream;
 
@@ -50,6 +51,8 @@ import ghidra.util.database.spatial.rect.Rectangle2DDirection;
 import ghidra.util.exception.VersionException;
 
 public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceSpace {
+	protected final static int CHUNK_SIZE = DBTrace.CHUNK_SIZE;
+
 	protected enum TypeEnum {
 		MEMORY {
 			/**
@@ -142,9 +145,15 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 			return DBTraceUtils.tableName(TABLE_NAME, space);
 		}
 
-		@DBAnnotatedField(column = TO_ADDR_MIN_COLUMN_NAME, indexed = true, codec = AddressDBFieldCodec.class)
+		@DBAnnotatedField(
+			column = TO_ADDR_MIN_COLUMN_NAME,
+			indexed = true,
+			codec = AddressDBFieldCodec.class)
 		protected Address toAddrMin = Address.NO_ADDRESS;
-		@DBAnnotatedField(column = TO_ADDR_MAX_COLUMN_NAME, indexed = true, codec = AddressDBFieldCodec.class)
+		@DBAnnotatedField(
+			column = TO_ADDR_MAX_COLUMN_NAME,
+			indexed = true,
+			codec = AddressDBFieldCodec.class)
 		protected Address toAddrMax = Address.NO_ADDRESS;
 		@DBAnnotatedField(column = SYMBOL_ID_COLUMN_NAME, indexed = true)
 		protected long symbolId; // TODO: Is this at the from or to address? I think TO...
@@ -274,7 +283,7 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 		}
 
 		protected void doDelete() {
-			try (LockHold hold = LockHold.lock(space.lock.writeLock())) {
+			try (LockHold _ = LockHold.lock(space.lock.writeLock())) {
 				space.referenceMapSpace.deleteData(this);
 				space.manager.doDelXRef(this);
 			}
@@ -343,10 +352,12 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 
 	protected final AddressRangeImpl fullSpace;
 
-	protected final DBTraceAddressSnapRangePropertyMapSpace<DBTraceReferenceEntry, DBTraceReferenceEntry> referenceMapSpace;
+	protected final DBTraceAddressSnapRangePropertyMapSpace<DBTraceReferenceEntry,
+		DBTraceReferenceEntry> referenceMapSpace;
 	protected final DBCachedObjectIndex<Long, DBTraceReferenceEntry> refsBySymbolId;
 
-	protected final DBTraceAddressSnapRangePropertyMapSpace<DBTraceXRefEntry, DBTraceXRefEntry> xrefMapSpace;
+	protected final DBTraceAddressSnapRangePropertyMapSpace<DBTraceXRefEntry,
+		DBTraceXRefEntry> xrefMapSpace;
 	protected final DBCachedObjectIndex<Long, DBTraceXRefEntry> xrefsByRefKey;
 
 	public DBTraceReferenceSpace(DBTraceReferenceManager manager, DBHandle dbh, AddressSpace space,
@@ -444,16 +455,18 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 			int operandIndex) {
 		// Do I consider "compatibility?" as in ReferenceDBManager?
 		// NOTE: Always call with the write lock
-		for (DBTraceReferenceEntry ent : referenceMapSpace
+		for (DBTraceReferenceEntry ent : List.copyOf(referenceMapSpace
 				.reduce(TraceAddressSnapRangeQuery
 						.intersecting(new AddressRangeImpl(fromAddress, fromAddress), span))
-				.values()) {
+				.values())) {
 			if (!ent.toRange.equals(toRange) || ent.opIndex != operandIndex) {
 				continue;
 			}
 
 			// This sends events and updates primary. Do I want that here?
-			DBTraceUtils.makeWay(ent, span, (e, s) -> e.setLifespan(s), e -> e.ref.delete());
+			DBTraceUtils.makeWay(ent, span, (e, s) -> e.setLifespan(s), e -> {
+				e.ref.delete();
+			});
 		}
 	}
 
@@ -463,7 +476,7 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 		if (operandIndex < -1) {
 			throw new IllegalArgumentException("operandIndex");
 		}
-		try (LockHold hold = LockHold.lock(lock.writeLock())) {
+		try (LockHold _ = LockHold.lock(lock.writeLock())) {
 			makeWay(lifespan, fromAddress, toRange, operandIndex);
 
 			DBTraceReferenceEntry entry = referenceMapSpace.put(fromAddress, lifespan, null);
@@ -491,7 +504,7 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 			throw new IllegalArgumentException("operandIndex");
 		}
 
-		try (LockHold hold = LockHold.lock(lock.writeLock())) {
+		try (LockHold _ = LockHold.lock(lock.writeLock())) {
 
 			// Handle EXTERNAL Block offset-reference transformation
 			TypeEnum type = TypeEnum.OFFSET;
@@ -544,7 +557,7 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 		if (operandIndex < -1) {
 			throw new IllegalArgumentException("operandIndex");
 		}
-		try (LockHold hold = LockHold.lock(lock.writeLock())) {
+		try (LockHold _ = LockHold.lock(lock.writeLock())) {
 			AddressRange toRange = new AddressRangeImpl(toAddress, toAddress);
 			makeWay(lifespan, fromAddress, toRange, operandIndex);
 
@@ -577,7 +590,7 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 	@Override
 	public DBTraceReference getReference(long snap, Address fromAddress, AddressRange toRange,
 			int operandIndex) {
-		try (LockHold hold = LockHold.lock(lock.readLock())) {
+		try (LockHold _ = LockHold.lock(lock.readLock())) {
 			for (DBTraceReferenceEntry entry : referenceMapSpace
 					.reduce(TraceAddressSnapRangeQuery.at(fromAddress, snap))
 					.values()) {
@@ -614,10 +627,19 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 
 	@Override
 	public Collection<? extends DBTraceReference> getReferencesFromRange(Lifespan span,
-			AddressRange range) {
+			AddressRange range, Rectangle2DDirection order) {
+		if (order == null) {
+			return new LazyCollection<>(
+				() -> referenceMapSpace.reduce(TraceAddressSnapRangeQuery.intersecting(range, span))
+						.values()
+						.stream()
+						.map(e -> e.ref));
+		}
 		return new LazyCollection<>(
-			() -> referenceMapSpace.reduce(TraceAddressSnapRangeQuery.intersecting(range, span))
-					.values()
+			() -> referenceMapSpace
+					.reduce(
+						TraceAddressSnapRangeQuery.intersecting(range, span).starting(order))
+					.orderedValues()
 					.stream()
 					.map(e -> e.ref));
 	}
@@ -640,12 +662,20 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 
 	@Override
 	public void clearReferencesFrom(Lifespan span, AddressRange range) {
-		try (LockHold hold = manager.getTrace().lockWrite()) {
+		try (LockHold _ = manager.getTrace().lockWrite()) {
 			long startSnap = span.lmin();
-			for (DBTraceReferenceEntry ref : referenceMapSpace
-					.reduce(TraceAddressSnapRangeQuery.intersecting(range, span))
-					.values()) {
-				truncateOrDeleteEntry(ref, startSnap);
+
+			var submap =
+				referenceMapSpace.reduce(TraceAddressSnapRangeQuery.intersecting(range, span));
+			while (true) {
+				List<DBTraceReferenceEntry> chunk =
+					submap.values().stream().limit(CHUNK_SIZE).toList();
+				for (DBTraceReferenceEntry ref : chunk) {
+					truncateOrDeleteEntry(ref, startSnap);
+				}
+				if (chunk.size() < CHUNK_SIZE) {
+					break;
+				}
 			}
 			// TODO: Coalesce events?
 		}
@@ -675,9 +705,16 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 	@Override
 	public Collection<? extends DBTraceReference> getReferencesToRange(Lifespan span,
 			AddressRange range, Rectangle2DDirection order) {
+		if (order == null) {
+			return new LazyCollection<>(() -> xrefMapSpace
+					.reduce(TraceAddressSnapRangeQuery.intersecting(range, span))
+					.values()
+					.stream()
+					.map(this::getRefForXRefEntry));
+		}
 		return new LazyCollection<>(() -> xrefMapSpace
 				.reduce(TraceAddressSnapRangeQuery.intersecting(range, span).starting(order))
-				.values()
+				.orderedValues()
 				.stream()
 				.map(this::getRefForXRefEntry));
 	}
@@ -696,13 +733,19 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 
 	@Override
 	public void clearReferencesTo(Lifespan span, AddressRange range) {
-		try (LockHold hold = manager.getTrace().lockWrite()) {
+		try (LockHold _ = manager.getTrace().lockWrite()) {
 			long startSnap = span.lmin();
-			for (DBTraceXRefEntry xref : xrefMapSpace
-					.reduce(TraceAddressSnapRangeQuery.intersecting(range, span))
-					.values()) {
-				DBTraceReferenceEntry ref = getRefEntryForXRefEntry(xref);
-				truncateOrDeleteEntry(ref, startSnap);
+
+			var submap = xrefMapSpace.reduce(TraceAddressSnapRangeQuery.intersecting(range, span));
+			while (true) {
+				List<DBTraceXRefEntry> chunk = submap.values().stream().limit(CHUNK_SIZE).toList();
+				for (DBTraceXRefEntry xref : chunk) {
+					DBTraceReferenceEntry ref = getRefEntryForXRefEntry(xref);
+					truncateOrDeleteEntry(ref, startSnap);
+				}
+				if (chunk.size() < CHUNK_SIZE) {
+					break;
+				}
 			}
 			// TODO: Coalesce events?
 		}
@@ -712,14 +755,14 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 	public AddressSetView getReferenceSources(Lifespan span) {
 		return new DBTraceAddressSnapRangePropertyMapAddressSetView<>(space, lock,
 			referenceMapSpace.reduce(TraceAddressSnapRangeQuery.intersecting(fullSpace, span)),
-			e -> true);
+			_ -> true);
 	}
 
 	@Override
 	public AddressSetView getReferenceDestinations(Lifespan span) {
 		return new DBTraceAddressSnapRangePropertyMapAddressSetView<>(space, lock,
 			xrefMapSpace.reduce(TraceAddressSnapRangeQuery.intersecting(fullSpace, span)),
-			e -> true);
+			_ -> true);
 	}
 
 	@Override
@@ -738,7 +781,7 @@ public class DBTraceReferenceSpace implements DBTraceSpaceBased, TraceReferenceS
 
 	@Override
 	public void invalidateCache() {
-		try (LockHold hold = LockHold.lock(lock.writeLock())) {
+		try (LockHold _ = LockHold.lock(lock.writeLock())) {
 			referenceMapSpace.invalidateCache();
 			xrefMapSpace.invalidateCache();
 		}

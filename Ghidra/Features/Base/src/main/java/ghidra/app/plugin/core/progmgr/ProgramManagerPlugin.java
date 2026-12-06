@@ -16,11 +16,12 @@
 package ghidra.app.plugin.core.progmgr;
 
 import java.beans.PropertyEditor;
-import java.net.MalformedURLException;
-import java.net.URL;
+import java.net.*;
 import java.time.Duration;
 import java.util.*;
 import java.util.stream.Collectors;
+
+import javax.swing.Icon;
 
 import org.apache.commons.lang3.StringUtils;
 
@@ -28,6 +29,7 @@ import docking.action.DockingAction;
 import docking.action.builder.ActionBuilder;
 import docking.options.editor.*;
 import docking.tool.ToolConstants;
+import generic.theme.GIcon;
 import ghidra.app.CorePluginPackage;
 import ghidra.app.context.ProgramActionContext;
 import ghidra.app.events.*;
@@ -38,12 +40,12 @@ import ghidra.app.util.HelpTopics;
 import ghidra.app.util.NamespaceUtils;
 import ghidra.app.util.task.OpenProgramRequest;
 import ghidra.app.util.task.OpenProgramTask;
-import ghidra.framework.client.ClientUtil;
 import ghidra.framework.main.OpenVersionedFileDialog;
 import ghidra.framework.model.*;
 import ghidra.framework.options.*;
 import ghidra.framework.plugintool.*;
 import ghidra.framework.plugintool.util.PluginStatus;
+import ghidra.framework.protocol.ghidra.GhidraURL;
 import ghidra.program.model.address.*;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.symbol.Symbol;
@@ -51,7 +53,9 @@ import ghidra.program.model.symbol.SymbolType;
 import ghidra.program.util.*;
 import ghidra.util.*;
 import ghidra.util.exception.AssertException;
+import ghidra.util.exception.CancelledException;
 import ghidra.util.task.TaskLauncher;
+import ghidra.util.task.TaskMonitor;
 
 //@formatter:off
 @PluginInfo(
@@ -83,7 +87,7 @@ public class ProgramManagerPlugin extends Plugin implements ProgramManager, Opti
 	private static final int DEFAULT_PROGRAM_CACHE_CAPACITY = 50;
 	private static final int DEFAULT_PROGRAM_CACHE_DURATION = 30; // in minutes
 
-	private static final String SAVE_GROUP = "DomainObjectSave";
+	private static final String SAVE_GROUP = ToolConstants.MENU_GROUP_FILE_SAVE;
 	static final String OPEN_GROUP = "DomainObjectOpen";
 	private MultiProgramManager programMgr;
 	private ProgramCache programCache;
@@ -187,11 +191,10 @@ public class ProgramManagerPlugin extends Plugin implements ProgramManager, Opti
 
 	@Override
 	public Program openProgram(URL ghidraURL, int state) {
-		String location = ghidraURL.getRef();
 		Program program = openProgram(new ProgramLocator(ghidraURL), state);
-
+		String location = GhidraURL.getDecodedReference(ghidraURL);
 		if (program != null && location != null && state == OPEN_CURRENT) {
-			gotoProgramRef(program, ghidraURL.getRef());
+			gotoProgramRef(program, location);
 			programMgr.saveLocation();
 		}
 		return program;
@@ -485,8 +488,7 @@ public class ProgramManagerPlugin extends Plugin implements ProgramManager, Opti
 		}
 
 		Runnable r = () -> {
-			programMgr.addProgram(p, locator, state);
-			if (state == ProgramManager.OPEN_CURRENT) {
+			if (programMgr.addProgram(p, locator, state)) {
 				programMgr.saveLocation();
 			}
 			contextChanged();
@@ -500,21 +502,39 @@ public class ProgramManagerPlugin extends Plugin implements ProgramManager, Opti
 	}
 
 	@Override
-	protected boolean saveData() {
-		boolean result = programSaveMgr.saveAll();
-		contextChanged();
-		return result;
+	protected boolean hasUnsaveData() {
+		return programMgr.hasUnsavedPrograms();
 	}
 
 	@Override
-	protected boolean hasUnsaveData() {
+	protected List<PluginSaveable> getUnsavedData() {
+
+		List<PluginSaveable> results = new ArrayList<>();
 		Program[] allOpenPrograms = getAllOpenPrograms();
 		for (Program program : allOpenPrograms) {
-			if (program.isChanged()) {
-				return true;
+			if (!program.isChanged()) {
+				continue;
+			}
+
+			ProgramSaveable saveable = new ProgramSaveable(program);
+			results.add(saveable);
+		}
+
+		return results;
+	}
+
+	@Override
+	protected PluginSaveable getSaveable(DomainObject dobj) {
+		if (!(dobj instanceof Program)) {
+			return null;
+		}
+		Program[] allOpenPrograms = getAllOpenPrograms();
+		for (Program program : allOpenPrograms) {
+			if (program == dobj) {
+				return new ProgramSaveable(program);
 			}
 		}
-		return false;
+		return null;
 	}
 
 	private void createActions() {
@@ -550,15 +570,6 @@ public class ProgramManagerPlugin extends Plugin implements ProgramManager, Opti
 
 		tool.addAction(new SaveProgramAction(this, SAVE_GROUP, subMenuGroup));
 		tool.addAction(new SaveAsProgramAction(this, SAVE_GROUP, subMenuGroup));
-
-		DockingAction saveAllAction = new ActionBuilder("Save All Files", getName())
-				.menuPath(ToolConstants.MENU_FILE, "Save All")
-				.description("Save All Programs")
-				.menuGroup(SAVE_GROUP, Integer.toString(subMenuGroup++))
-				.enabledWhen(c -> programMgr.hasUnsavedPrograms())
-				.onAction(c -> programSaveMgr.saveChangedPrograms())
-				.buildAndInstall(tool);
-		saveAllAction.addToWindowWhen(ProgramActionContext.class);
 
 		tool.addAction(new ProgramOptionsAction(this));
 
@@ -752,9 +763,6 @@ public class ProgramManagerPlugin extends Plugin implements ProgramManager, Opti
 		Swing.runIfSwingOrRunLater(() -> programSaveMgr.saveAs(program));
 	}
 
-	/**
-	 * Write out my data state.
-	 */
 	@Override
 	public void writeDataState(SaveState saveState) {
 
@@ -784,15 +792,13 @@ public class ProgramManagerPlugin extends Plugin implements ProgramManager, Opti
 		}
 	}
 
-	/**
-	 * Read in my data state.
-	 */
 	@Override
 	public void readDataState(SaveState saveState) {
 		if (!programMgr.isEmpty()) {
 			currentLocation = null;
-			return; // don't do anything restoring toolstate
+			return; // don't do anything restoring tool state
 		}
+
 		loadPrograms(saveState);
 		String currentFile = saveState.getString("CURRENT_FILE", null);
 
@@ -904,9 +910,9 @@ public class ProgramManagerPlugin extends Plugin implements ProgramManager, Opti
 			return null;
 		}
 		try {
-			return new URL(url);
+			return new URI(url).toURL();
 		}
-		catch (MalformedURLException e) {
+		catch (MalformedURLException | URISyntaxException e) {
 			return null;
 		}
 	}
@@ -953,7 +959,7 @@ public class ProgramManagerPlugin extends Plugin implements ProgramManager, Opti
 		}
 		else if (event instanceof ProgramActivatedPluginEvent) {
 			Program p = ((ProgramActivatedPluginEvent) event).getActiveProgram();
-			programMgr.setCurrentProgram(p);
+			programMgr.programActivated(p);
 		}
 		else if (event instanceof ProgramLocationPluginEvent) {
 			ProgramLocationPluginEvent ev = (ProgramLocationPluginEvent) event;
@@ -1083,21 +1089,95 @@ public class ProgramManagerPlugin extends Plugin implements ProgramManager, Opti
 		return programMgr.isVisible(program);
 	}
 
-	@Override
-	public void releaseProgram(Program program, Object owner) {
-		if (programMgr.contains(program)) {
-			programMgr.releaseProgram(program, owner);
-			Msg.info(ClientUtil.class,
-				"Released program from " + tool.getName() + " tool: " + program.getDomainFile());
-		}
-	}
-
-	@Override
-	public boolean setPersistentOwner(Program program, Object owner) {
-		return programMgr.setPersistentOwner(program, owner);
-	}
-
 	public boolean isManaged(Program program) {
 		return programMgr.contains(program);
 	}
+
+	private class ProgramSaveable extends PluginSaveable {
+
+		private static final Icon ICON = new GIcon("icon.plugin.codebrowser.provider");
+
+		private Program program;
+		private String description;
+
+		ProgramSaveable(Program program) {
+			this.program = program;
+			initDescription();
+		}
+
+		private void initDescription() {
+
+			// this is the name used in the tool
+			description = program.getDomainFile().getName();
+			if (program.canSave()) {
+				return;
+			}
+
+			DomainFile df = program.getDomainFile();
+			if (df.isInWritableProject()) {
+				description += " (read-only)";
+				return;
+			}
+
+			ProjectLocator locator = df.getProjectLocator();
+			if (locator != null) {
+				String projectName = df.getProjectLocator().getName();
+				description += " (read-only from " + projectName + ")";
+			}
+		}
+
+		@Override
+		public DomainObject getDomainObject() {
+			return program;
+		}
+
+		@Override
+		public String getDescription() {
+			return description;
+		}
+
+		@Override
+		public String getType() {
+			return "Program";
+		}
+
+		@Override
+		public Icon getIcon() {
+			return ICON;
+		}
+
+		@Override
+		public boolean isReadOnly() {
+			return program.isChanged() && !program.canSave();
+		}
+
+		@Override
+		public boolean save(TaskMonitor monitor) throws CancelledException {
+			if (isReadOnly()) {
+				return false;
+			}
+			return programSaveMgr.save(program, monitor);
+		}
+
+		@Override
+		public int hashCode() {
+			return Objects.hash(program);
+		}
+
+		@Override
+		public boolean equals(Object obj) {
+			if (this == obj) {
+				return true;
+			}
+			if (obj == null) {
+				return false;
+			}
+			if (getClass() != obj.getClass()) {
+				return false;
+			}
+			ProgramSaveable other = (ProgramSaveable) obj;
+			return Objects.equals(program, other.program);
+		}
+	}
+
 }

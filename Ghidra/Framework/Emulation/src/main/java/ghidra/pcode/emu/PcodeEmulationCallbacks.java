@@ -17,6 +17,7 @@ package ghidra.pcode.emu;
 
 import ghidra.pcode.exec.*;
 import ghidra.pcode.exec.PcodeArithmetic.Purpose;
+import ghidra.pcode.exec.PcodeExecutorStatePiece.Reason;
 import ghidra.program.model.address.*;
 import ghidra.program.model.lang.RegisterValue;
 import ghidra.program.model.listing.Instruction;
@@ -358,9 +359,94 @@ public interface PcodeEmulationCallbacks<T> {
 	}
 
 	/**
+	 * Data was read from the given state piece (abstract addressing).
+	 * <p>
+	 * <b>NOTE:</b> In contrast to the operation-driven callbacks, e.g., {@link #beforeLoad}, the
+	 * {@code thread} parameter here may be null. It is not necessarily the thread executing the op,
+	 * but the thread associated to the state being accessed. In particular, when this is the
+	 * <em>shared</em> state, {@code thread} will be null. When this is the <em>local</em> state,
+	 * {@code thread} will be the thread of execution. If this behavior poses a serious limitation,
+	 * then we may consider changing this to always be the thread of execution.
+	 * 
+	 * @param <A> the piece's address domain
+	 * @param <U> the piece's value domain
+	 * @param thread the thread associated to the piece
+	 * @param piece the state piece
+	 * @param space the address space of the operand
+	 * @param offset the offset of the operand
+	 * @param length the size of the operand
+	 * @param value the value read
+	 * @param reason the reason for reading
+	 */
+	default <A, U> void dataRead(PcodeThread<T> thread, PcodeExecutorStatePiece<A, U> piece,
+			AddressSpace space, A offset, int length, U value, Reason reason) {
+	}
+
+	/**
+	 * Typically used from within
+	 * {@link #dataRead(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int, Object, Reason)}
+	 * to forward the call to the callback for concrete addressing
+	 * {@link #dataRead(PcodeThread, PcodeExecutorStatePiece, Address, int, Object, Reason)}.
+	 * 
+	 * @param <A> the piece's address domain
+	 * @param <U> the piece's value domain
+	 * @param thread the thread associated to the piece. See
+	 *            {@link #dataRead(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int, Object, Reason)}
+	 * @param piece the state piece
+	 * @param space the address space of the operand
+	 * @param offset the offset of the operand
+	 * @param length the size of the operand
+	 * @param value the value read
+	 * @param reason the reason for reading
+	 */
+	default <A, U> void delegateDataRead(PcodeThread<T> thread, PcodeExecutorStatePiece<A, U> piece,
+			AddressSpace space, A offset, int length, U value, Reason reason) {
+		dataRead(thread, piece, piece.getAddressArithmetic().toAddress(offset, space, Purpose.LOAD),
+			length, value, reason);
+	}
+
+	/**
+	 * Data was read from the given state piece (concrete addressing).
+	 * 
+	 * @param <A> the piece's address domain
+	 * @param <U> the piece's value domain
+	 * @param thread the thread associated to the piece. See
+	 *            {@link #dataRead(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int, Object, Reason)}
+	 * @param piece the state piece
+	 * @param address the address of the operand
+	 * @param length the size of the operand
+	 * @param value the value read
+	 * @param reason the reason for reading
+	 */
+	default <A, U> void dataRead(PcodeThread<T> thread, PcodeExecutorStatePiece<A, U> piece,
+			Address address, int length, U value, Reason reason) {
+	}
+
+	/**
+	 * Typically used from within
+	 * {@link #dataRead(PcodeThread, PcodeExecutorStatePiece, Address, int, Object, Reason)} to
+	 * forward the call to the callback for abstract addressing
+	 * {@link #dataRead(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int, Object, Reason)}.
+	 * 
+	 * @param <A> the piece's address domain
+	 * @param <U> the piece's value domain
+	 * @param thread the thread associated to the piece. See
+	 *            {@link #dataRead(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int, Object, Reason)}
+	 * @param piece the state piece
+	 * @param address the address of the operand
+	 * @param length the size of the operand
+	 * @param value the value read
+	 * @param reason the reason for reading
+	 */
+	default <A, U> void delegateDataRead(PcodeThread<T> thread, PcodeExecutorStatePiece<A, U> piece,
+			Address address, int length, U value, Reason reason) {
+		dataRead(thread, piece, address.getAddressSpace(),
+			piece.getAddressArithmetic().fromConst(address), length, value, reason);
+	}
+
+	/**
 	 * The emulator is preparing to read from uninitialized portions of the given state piece
 	 * (abstract addressing).
-	 * 
 	 * <p>
 	 * This callback provides an opportunity for something to initialize the required portion
 	 * lazily. In most cases, this should either return 0 indicating the requested portion remains
@@ -378,18 +464,19 @@ public interface PcodeEmulationCallbacks<T> {
 	 * @param space the address space of the operand
 	 * @param offset the offset of the operand
 	 * @param length the size of the operand
+	 * @param reason the reason for reading
 	 * @return the length of the operand just initialized, typically 0 or {@code length}
 	 */
-	default <A, U> int readUninitialized(PcodeThread<T> thread,
-			PcodeExecutorStatePiece<A, U> piece, AddressSpace space, A offset, int length) {
+	default <A, U> int readUninitialized(PcodeThread<T> thread, PcodeExecutorStatePiece<A, U> piece,
+			AddressSpace space, A offset, int length, Reason reason) {
 		return 0;
 	}
 
 	/**
 	 * Typically used from within
-	 * {@link #readUninitialized(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int)}
+	 * {@link #readUninitialized(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int, Reason)}
 	 * to forward to the callback for concrete addressing
-	 * {@link #readUninitialized(PcodeThread, PcodeExecutorStatePiece, AddressSetView)}.
+	 * {@link #readUninitialized(PcodeThread, PcodeExecutorStatePiece, AddressSetView, Reason)}.
 	 * 
 	 * @param <A> the piece's address domain
 	 * @param <U> the piece's value domain
@@ -399,13 +486,15 @@ public interface PcodeEmulationCallbacks<T> {
 	 * @param space the address space of the operand
 	 * @param offset the offset of the operand
 	 * @param length the size of the operand
+	 * @param reason the reason for reading
 	 * @return the length of the operand just initialized, typically 0 or {@code length}
 	 */
 	default <A, U> int delegateReadUninitialized(PcodeThread<T> thread,
-			PcodeExecutorStatePiece<A, U> piece, AddressSpace space, A offset, int length) {
+			PcodeExecutorStatePiece<A, U> piece, AddressSpace space, A offset, int length,
+			Reason reason) {
 		long lOffset = piece.getAddressArithmetic().toLong(offset, Purpose.LOAD);
 		AddressSet set = PcodeStateCallbacks.rngSet(space, lOffset, length);
-		AddressSetView remains = readUninitialized(thread, piece, set);
+		AddressSetView remains = readUninitialized(thread, piece, set, reason);
 		if (set == remains) {
 			return 0;
 		}
@@ -432,18 +521,19 @@ public interface PcodeEmulationCallbacks<T> {
 	 *            {@link #dataWritten(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int, Object)}
 	 * @param piece the state piece
 	 * @param set the uninitialized portion required
+	 * @param reason the reason for reading
 	 * @return the addresses in {@code set} that remain uninitialized
 	 */
 	default <A, U> AddressSetView readUninitialized(PcodeThread<T> thread,
-			PcodeExecutorStatePiece<A, U> piece, AddressSetView set) {
+			PcodeExecutorStatePiece<A, U> piece, AddressSetView set, Reason reason) {
 		return set;
 	}
 
 	/**
 	 * Typically used from within
-	 * {@link #readUninitialized(PcodeThread, PcodeExecutorStatePiece, AddressSetView)} to forward
-	 * to the callback for abstract addressing
-	 * {@link #readUninitialized(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int)}.
+	 * {@link #readUninitialized(PcodeThread, PcodeExecutorStatePiece, AddressSetView, Reason)} to
+	 * forward to the callback for abstract addressing
+	 * {@link #readUninitialized(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int, Reason)}.
 	 * 
 	 * @param <A> the piece's address domain
 	 * @param <U> the piece's value domain
@@ -451,10 +541,11 @@ public interface PcodeEmulationCallbacks<T> {
 	 *            {@link #dataWritten(PcodeThread, PcodeExecutorStatePiece, AddressSpace, Object, int, Object)}
 	 * @param piece the state piece
 	 * @param set the uninitialized portion required
+	 * @param reason the reason for reading
 	 * @return the addresses in {@code set} that remain uninitialized
 	 */
 	default <A, U> AddressSetView delegateReadUninitialized(PcodeThread<T> thread,
-			PcodeExecutorStatePiece<A, U> piece, AddressSetView set) {
+			PcodeExecutorStatePiece<A, U> piece, AddressSetView set, Reason reason) {
 		if (set.isEmpty()) {
 			return set;
 		}
@@ -463,7 +554,7 @@ public interface PcodeEmulationCallbacks<T> {
 		for (AddressRange range : set) {
 			int l = readUninitialized(thread, piece, range.getAddressSpace(),
 				piece.getAddressArithmetic().fromConst(range.getMinAddress()),
-				(int) range.getLength());
+				(int) range.getLength(), reason);
 			if (l == 0) {
 				continue;
 			}
@@ -496,15 +587,27 @@ public interface PcodeEmulationCallbacks<T> {
 		}
 
 		@Override
+		public <A, U> void dataRead(PcodeExecutorStatePiece<A, U> piece, Address address,
+				int length, U value, Reason reason) {
+			cb.dataRead(thread, piece, address, length, value, reason);
+		}
+
+		@Override
+		public <A, U> void dataRead(PcodeExecutorStatePiece<A, U> piece, AddressSpace space,
+				A offset, int length, U value, Reason reason) {
+			cb.dataRead(thread, piece, space, offset, length, value, reason);
+		}
+
+		@Override
 		public <A, U> int readUninitialized(PcodeExecutorStatePiece<A, U> piece,
-				AddressSpace space, A offset, int length) {
-			return cb.readUninitialized(thread, piece, space, offset, length);
+				AddressSpace space, A offset, int length, Reason reason) {
+			return cb.readUninitialized(thread, piece, space, offset, length, reason);
 		}
 
 		@Override
 		public <A, U> AddressSetView readUninitialized(PcodeExecutorStatePiece<A, U> piece,
-				AddressSetView set) {
-			return cb.readUninitialized(thread, piece, set);
+				AddressSetView set, Reason reason) {
+			return cb.readUninitialized(thread, piece, set, reason);
 		}
 	}
 

@@ -29,8 +29,8 @@ dependencies {
 }
 
 def tlb = file("build/os/win_x86_64/dbgmodel.tlb")
-def depsFile = file("${DEPS_DIR}/Debugger-agent-dbgeng/dbgmodel.tlb")
-def binRepoFile = file("${BIN_REPO}/${getGhidraRelativePath(project)}/os/win_x86_64/dbgmodel.tlb")
+def depsFile = file("${rootProject.DEPS_DIR}/Debugger-agent-dbgeng/dbgmodel.tlb")
+def binRepoFile = file("${rootProject.BIN_REPO}/${rootProject.getGhidraRelativePath(project)}/os/win_x86_64/dbgmodel.tlb")
 
 tasks.assemblePyPackage {
 	def prebuiltTlb = depsFile.exists() ? depsFile : (binRepoFile.exists() ? binRepoFile : null)
@@ -39,6 +39,10 @@ tasks.assemblePyPackage {
 	from(prebuiltTlb) {
 		into("src/ghidradbg/dbgmodel/tlb")
 	}
+}
+
+tasks.typeCheckPyPackage {
+	environment("PYTHONPATH", project(":Debugger-rmi-trace").file("build/pypkg/src"))
 }
 
 task buildTlb(type: Exec) {
@@ -50,7 +54,7 @@ task buildTlb(type: Exec) {
 	outputs.file(tlb)
 
 	doFirst {
-		assert isCurrentX86_64() && isCurrentWindows() : "Can only build TLB on Windows x86"
+		assert rootProject.isCurrentX86_64() && rootProject.isCurrentWindows() : "Can only build TLB on Windows x86"
 		file(tlb).parentFile.mkdirs()
 		def midlCmd = "midl /tlb \"${tlb}\" \"${idl}\""
 		println "Executing: " + midlCmd
@@ -76,7 +80,7 @@ task prebuildTlb(type: Copy) {
 	into binRepoFile.parentFile
 
 	doFirst {
-		assert file(BIN_REPO).exists() : "Bin repo doesn't exist"
+		assert file(rootProject.BIN_REPO).exists() : "Bin repo doesn't exist"
 		file(binRepoFile).parentFile.mkdirs()
 	}
 }
@@ -84,7 +88,12 @@ task prebuildTlb(type: Copy) {
 distributePyDep("pybag-2.2.16-py3-none-any.whl")
 distributePyDep("capstone-5.0.6-py3-none-win_amd64.whl")
 distributePyDep("comtypes-1.4.13-py3-none-any.whl")
+distributePyDep("pywin32-311-cp39-cp39-win_amd64.whl")
+distributePyDep("pywin32-311-cp310-cp310-win_amd64.whl")
+distributePyDep("pywin32-311-cp311-cp311-win_amd64.whl")
+distributePyDep("pywin32-311-cp312-cp312-win_amd64.whl")
 distributePyDep("pywin32-311-cp313-cp313-win_amd64.whl")
+distributePyDep("pywin32-311-cp314-cp314-win_amd64.whl")
 distributePyDep("win32more-0.7.0-py3-none-any.whl")
 distributePyDep("win32more_appsdk-0.7.3-py2.py3-none-any.whl")
 distributePyDep("win32more_core-0.7.0-py2.py3-none-any.whl")

@@ -29,6 +29,7 @@ import ghidra.framework.Application;
 import ghidra.framework.ApplicationConfiguration;
 import ghidra.pcode.emu.PcodeEmulator;
 import ghidra.pcode.emu.PcodeThread;
+import ghidra.pcode.emu.jit.JitConfiguration.Opt;
 import ghidra.pcode.exec.DecodePcodeExecutionException;
 import ghidra.pcode.exec.PcodeArithmetic.Purpose;
 import ghidra.pcode.exec.PcodeExecutorStatePiece.Reason;
@@ -38,7 +39,7 @@ import ghidra.program.util.DefaultLanguageService;
 
 @Ignore("For developer workstation")
 public class JitMpIntPerformanceExperiment {
-	public static final int N = 100_000_000;
+	public static final int N = 1_000_000;
 	public static final BigInteger MASK_16_BYTES =
 		BigInteger.ONE.shiftLeft(128).subtract(BigInteger.ONE);
 	private static SleighLanguage toy;
@@ -265,7 +266,7 @@ public class JitMpIntPerformanceExperiment {
 			thread.run();
 		}
 		catch (DecodePcodeExecutionException e) {
-			if (e.getProgramCounter().getOffset() != 0xdeadbeef) {
+			if (e.getProgramCounter().getOffset() != 0xdeadbeefL) {
 				throw e;
 			}
 		}
@@ -295,8 +296,8 @@ public class JitMpIntPerformanceExperiment {
 				goto 0xdeadbeef;
 				""".formatted(N);
 
-		JitPcodeEmulator emu =
-			new JitPcodeEmulator(toy, new JitConfiguration(), MethodHandles.lookup());
+		JitPcodeEmulator emu = new JitPcodeEmulator(toy,
+			new JitConfiguration(), MethodHandles.lookup());
 		JitPcodeThread thread = emu.newThread();
 
 		Address address = toy.getDefaultSpace().getAddress(0x00400000);
@@ -308,7 +309,50 @@ public class JitMpIntPerformanceExperiment {
 			thread.run();
 		}
 		catch (DecodePcodeExecutionException e) {
-			if (e.getProgramCounter().getOffset() != 0xdeadbeef) {
+			if (e.getProgramCounter().getOffset() != 0xdeadbeefL) {
+				throw e;
+			}
+		}
+		System.out.println("fib(%d) = %016x%016x".formatted(N,
+			thread.getArithmetic()
+					.toLong(thread.getState().getVar(toy.getRegister("r1"), Reason.INSPECT),
+						Purpose.INSPECT),
+			thread.getArithmetic()
+					.toLong(thread.getState().getVar(toy.getRegister("r0"), Reason.INSPECT),
+						Purpose.INSPECT)));
+	}
+
+	@Test
+	public void testSpeedJitEmuNoCount() {
+		String sleigh = """
+				counter:4 = 0;
+				prev:16 = 0;
+				curr:16 = 1;
+				<loop>
+				  next:16 = prev + curr;
+				  prev = curr;
+				  curr = next;
+				  counter = counter + 1;
+				if (counter < 0x%08x) goto <loop>;
+				r0 = curr(0);
+				r1 = curr(8);
+				goto 0xdeadbeef;
+				""".formatted(N);
+
+		JitPcodeEmulator emu = new JitPcodeEmulator(toy,
+			new JitConfiguration().disable(Opt.EMIT_COUNTERS), MethodHandles.lookup());
+		JitPcodeThread thread = emu.newThread();
+
+		Address address = toy.getDefaultSpace().getAddress(0x00400000);
+		thread.inject(address, sleigh);
+		thread.overrideCounter(address);
+		thread.reInitialize();
+
+		try {
+			thread.run();
+		}
+		catch (DecodePcodeExecutionException e) {
+			if (e.getProgramCounter().getOffset() != 0xdeadbeefL) {
 				throw e;
 			}
 		}

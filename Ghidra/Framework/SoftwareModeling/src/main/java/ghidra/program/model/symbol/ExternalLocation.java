@@ -4,9 +4,9 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *      http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -19,6 +19,7 @@ import ghidra.app.util.SymbolPath;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.data.DataType;
 import ghidra.program.model.listing.Function;
+import ghidra.program.model.listing.Library;
 import ghidra.util.exception.DuplicateNameException;
 import ghidra.util.exception.InvalidInputException;
 
@@ -41,6 +42,20 @@ public interface ExternalLocation {
 	 * @return  the name of the external program containing this location.
 	 */
 	public String getLibraryName();
+
+	/**
+	 * {@return the external library for this location}
+	 */
+	public Library getLibrary();
+
+	/**
+	 * NOTE: If this external location corresponds to a back-reference this
+	 * may correspond to an application and not a library.
+	 * 
+	 * @return the external Program path which contains the referenced symbol or
+	 * null if unknown.
+	 */
+	public String getExternalLibraryPath();
 
 	/**
 	 * Returns the parent namespace containing this location.
@@ -103,6 +118,12 @@ public interface ExternalLocation {
 	 */
 	public void setLocation(String label, Address addr, SourceType source)
 			throws DuplicateNameException, InvalidInputException;
+
+	/**
+	 * Sets the library for the external location
+	 * @param library the new library for the externalLocation
+	 */
+	public void setLibrary(Library library);
 
 	/**
 	 * @return true if location corresponds to a function

@@ -310,9 +310,6 @@ public class DefineTable {
 				pos++;
 			}
 		}
-		if (replaceCount >= ARBITRARY_MAX_REPLACEMENTS) {
-			System.err.println(" replace " + image + " hit limit");
-		}
 		return buf.toString();
 	}
 
@@ -383,7 +380,7 @@ public class DefineTable {
 		if (argv == null && sublist.contains(currKey)) {
 			if (!initialList) {
 				// stop recursion of replacement
-				System.err.println("DONT Replace " + currKey + " in: " + buf);
+				Msg.warn(this, "DONT Replace " + currKey + " in: " + buf);
 			}
 			return -1;
 		}
@@ -779,7 +776,7 @@ public class DefineTable {
 	public String expandDefine(String defName) {
 		// don't worry about macros
 		if (isArg(defName)) {
-			//System.err.println(defName + " = " + getValue(defName));
+			//Msg.info(this, defName + " = " + getValue(defName));
 			return null;
 		}
 
@@ -878,10 +875,9 @@ public class DefineTable {
 			pos = startPos;
 			int endParen = strValue.indexOf(')', pos + 1);
 			if (endParen != -1) {
-				String subStr = strValue.substring(pos + 1, endParen);
+				String subStr = strValue.substring(pos + 1, endParen).trim();
 				if (subStr.length() > 0) {
 					int subPos = 0;
-					subStr = subStr.trim();
 					boolean isValid = Character.isJavaIdentifierStart(subStr.charAt(0));
 					while (isValid && subPos < subStr.length()) {
 						char ch = subStr.charAt(subPos++);

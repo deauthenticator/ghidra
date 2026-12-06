@@ -239,6 +239,10 @@ public class TraceRmiConnectionManagerProvider extends ComponentProviderAdapter 
 		createActions();
 	}
 
+	public void cleanConnectionNode(TraceRmiConnectionNode node) {
+		rootNode.cleanConnectionNode(node);
+	}
+
 	private void buildMainPanel() {
 		mainPanel = new JPanel(new BorderLayout());
 
@@ -295,7 +299,7 @@ public class TraceRmiConnectionManagerProvider extends ComponentProviderAdapter 
 				return;
 			}
 			if (!controlService.getCurrentMode(target.getTrace()).isTarget()) {
-				controlService.setCurrentMode(target.getTrace(), ControlMode.RO_TARGET);
+				controlService.setCurrentMode(target.getTrace(), ControlMode.TARGET, false);
 			}
 		}
 	}

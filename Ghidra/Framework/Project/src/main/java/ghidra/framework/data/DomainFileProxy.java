@@ -17,7 +17,6 @@ package ghidra.framework.data;
 
 import java.io.File;
 import java.io.IOException;
-import java.net.MalformedURLException;
 import java.net.URL;
 import java.util.*;
 
@@ -27,7 +26,8 @@ import ghidra.framework.client.*;
 import ghidra.framework.model.*;
 import ghidra.framework.protocol.ghidra.GhidraURL;
 import ghidra.framework.remote.RepositoryItem;
-import ghidra.framework.store.*;
+import ghidra.framework.store.ItemCheckoutStatus;
+import ghidra.framework.store.Version;
 import ghidra.framework.store.db.PackedDatabase;
 import ghidra.util.InvalidNameException;
 import ghidra.util.ReadOnlyException;
@@ -44,6 +44,7 @@ import ghidra.util.task.TaskMonitor;
 public class DomainFileProxy implements DomainFile {
 
 	private DomainObjectAdapter domainObj;
+	private DomainFile originalDomainFile;
 	private ProjectLocator projectLocation;
 	private String name;
 	private int version;
@@ -51,7 +52,7 @@ public class DomainFileProxy implements DomainFile {
 	private long lastModified = 0;
 	private String fileID;
 
-	public DomainFileProxy(String name, DomainObjectAdapter doa) {
+	DomainFileProxy(String name, DomainObjectAdapter doa) {
 		domainObj = doa;
 		this.name = name;
 		doa.setDomainFile(this);
@@ -59,14 +60,15 @@ public class DomainFileProxy implements DomainFile {
 		version = DomainFile.DEFAULT_VERSION;
 	}
 
-	DomainFileProxy(String name, String parentPath, DomainObjectAdapter doa, int version,
-			String fileID, ProjectLocator projectLocation) throws IOException {
-
-		this(name, doa);
-		this.parentPath = parentPath;
+	DomainFileProxy(DomainFile originalDomainFile, DomainObjectAdapter doa, int version)
+			throws IOException {
+		this(originalDomainFile.getName(), doa);
+		this.originalDomainFile = originalDomainFile;
+		DomainFolder parent = originalDomainFile.getParent();
+		this.parentPath = parent.getPathname();
 		this.version = version;
-		this.fileID = fileID;
-		this.projectLocation = projectLocation;
+		this.fileID = originalDomainFile.getFileID();
+		this.projectLocation = parent.getProjectLocator();
 	}
 
 	@Override
@@ -113,22 +115,6 @@ public class DomainFileProxy implements DomainFile {
 			return DomainFolder.SEPARATOR + getName();
 		}
 		return parentPath + DomainFolder.SEPARATOR + getName();
-	}
-
-	private URL getSharedFileURL(URL sharedProjectURL, String ref) {
-		try {
-			// Direct URL construction done so that ghidra protocol extension may be supported
-			String urlStr = sharedProjectURL.toExternalForm();
-			if (urlStr.endsWith(FileSystem.SEPARATOR)) {
-				urlStr = urlStr.substring(0, urlStr.length() - 1);
-			}
-			urlStr += getPathname();
-			return new URL(urlStr);
-		}
-		catch (MalformedURLException e) {
-			// ignore
-		}
-		return null;
 	}
 
 	private URL getSharedFileURL(Properties properties, String ref) {
@@ -183,7 +169,7 @@ public class DomainFileProxy implements DomainFile {
 		if (projectLocation != null && version == DomainFile.DEFAULT_VERSION) {
 			URL projectURL = projectLocation.getURL();
 			if (GhidraURL.isServerRepositoryURL(projectURL)) {
-				return getSharedFileURL(projectURL, ref);
+				return GhidraURL.resolve(projectURL, getPathname(), ref);
 			}
 			Properties properties =
 				DefaultProjectData.readProjectProperties(projectLocation.getProjectDir());
@@ -596,6 +582,13 @@ public class DomainFileProxy implements DomainFile {
 			dobj.getMetadata();
 		}
 		return new HashMap<>();
+	}
+
+	/**
+	 * {@return the original DomainFile which was used to open the associated domain object or null}
+	 */
+	public DomainFile getOriginalDomainFile() {
+		return originalDomainFile;
 	}
 
 }

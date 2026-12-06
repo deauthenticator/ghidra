@@ -39,6 +39,7 @@ import docking.widgets.combobox.GhidraComboBox;
 import docking.widgets.dialogs.MultiLineMessageDialog;
 import docking.widgets.label.GLabel;
 import docking.widgets.list.GComboBoxCellRenderer;
+import docking.widgets.textfield.ElidingFilePathTextField;
 import generic.theme.GIcon;
 import generic.theme.Gui;
 import ghidra.app.services.ProgramManager;
@@ -84,9 +85,10 @@ public class ImporterDialog extends DialogComponentProvider {
 	protected JButton folderButton;
 	protected JButton languageButton;
 	protected JTextField languageTextField;
+	protected JPanel optionsPanel;
 	protected JCheckBox mirrorFsCheckBox;
 	protected JButton optionsButton;
-	protected JTextField folderNameTextField;
+	protected ElidingFilePathTextField folderNameTextField;
 	protected GhidraComboBox<Loader> loaderComboBox;
 
 	/**
@@ -155,7 +157,7 @@ public class ImporterDialog extends DialogComponentProvider {
 		JPanel panel = new JPanel(new VerticalLayout(5));
 		panel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 		panel.add(buildMainPanel());
-		panel.add(buildButtonPanel());
+		panel.add(buildOptionsPanel());
 		panel.getAccessibleContext().setAccessibleName("Importer");
 		return panel;
 	}
@@ -176,7 +178,7 @@ public class ImporterDialog extends DialogComponentProvider {
 		panel.add(buildFolderNameField());
 		panel.add(buildFolderNameBrowseButton());
 
-		panel.add(new GLabel("Program Name: ", SwingConstants.RIGHT));
+		panel.add(new GLabel("Name: ", SwingConstants.RIGHT));
 		panel.add(buildNameTextField());
 		panel.add(new JLabel());
 
@@ -228,7 +230,8 @@ public class ImporterDialog extends DialogComponentProvider {
 	}
 
 	private Component buildFolderNameField() {
-		folderNameTextField = new JTextField();
+		folderNameTextField = new ElidingFilePathTextField();
+		folderNameTextField.setColumns(20);
 		folderNameTextField.setEditable(false);
 		folderNameTextField.setFocusable(false);
 		folderNameTextField.getAccessibleContext().setAccessibleName("Folder Name");
@@ -277,11 +280,25 @@ public class ImporterDialog extends DialogComponentProvider {
 
 	private Component buildLoaderChooser() {
 		Set<Loader> orderedLoaders = new LinkedHashSet<>(loaderMap.keySet()); // maintain order
+		Map<Loader, String> uniqueNameMap = new HashMap<>();
+		for (Loader ldr : orderedLoaders) {
+			boolean needsSuffix = orderedLoaders
+					.stream()
+					.filter(e -> e.getName().equals(ldr.getName()))
+					.limit(2)
+					.count() > 1;
+			String uniqueName = ldr.getName();
+			if (needsSuffix) {
+				uniqueName += " (%s)".formatted(ldr.getClass().getSimpleName());
+			}
+			uniqueNameMap.put(ldr, uniqueName);
+
+		}
 		loaderComboBox = new GhidraComboBox<>(orderedLoaders);
 		loaderComboBox.addItemListener(e -> selectedLoaderChanged());
 		loaderComboBox.getAccessibleContext().setAccessibleName("Loader Choices");
-		loaderComboBox.setRenderer(
-			GComboBoxCellRenderer.createDefaultTextRenderer(loader -> loader.getName()));
+		loaderComboBox.setRenderer(GComboBoxCellRenderer
+				.createDefaultTextRenderer(loader -> uniqueNameMap.get(loader)));
 
 		if (!orderedLoaders.isEmpty()) {
 			loaderComboBox.setSelectedIndex(0);
@@ -334,13 +351,13 @@ public class ImporterDialog extends DialogComponentProvider {
 		return loaderMap.get(loader).stream().anyMatch(spec -> spec.requiresLanguageCompilerSpec());
 	}
 
-	private Component buildButtonPanel() {
+	private Component buildOptionsPanel() {
 		JPanel panel = new JPanel(new BorderLayout());
-		JPanel innerPanel = new JPanel(new HorizontalLayout(5));
-		innerPanel.add(buildMirrorFsCheckbox());
-		innerPanel.add(buildOptionsButton());
-		panel.add(innerPanel, BorderLayout.EAST);
-		panel.getAccessibleContext().setAccessibleName("Buttons");
+		optionsPanel = new JPanel(new HorizontalLayout(5));
+		optionsPanel.add(buildMirrorFsCheckbox());
+		optionsPanel.add(buildOptionsButton());
+		panel.add(optionsPanel, BorderLayout.EAST);
+		panel.getAccessibleContext().setAccessibleName("Options");
 		return panel;
 	}
 
@@ -476,7 +493,7 @@ public class ImporterDialog extends DialogComponentProvider {
 	}
 
 	protected Loader getSelectedLoader() {
-		return (Loader) loaderComboBox.getSelectedItem();
+		return loaderComboBox.getSelectedItem();
 	}
 
 	protected boolean validateFormInput() {

@@ -24,7 +24,6 @@ import java.io.IOException;
 import java.util.*;
 
 import ghidra.app.script.GhidraScript;
-import ghidra.app.util.bin.BinaryReader;
 import ghidra.app.util.bin.format.dwarf.*;
 import ghidra.app.util.bin.format.dwarf.external.*;
 import ghidra.app.util.bin.format.dwarf.line.DWARFLine;
@@ -65,7 +64,7 @@ public class DWARFLineInfoSourceMapScript extends GhidraScript {
 		}
 
 		DWARFImportOptions importOptions = new DWARFImportOptions();
-		try (DWARFProgram dprog = new DWARFProgram(currentProgram, importOptions, monitor, dsp)) {
+		try (DWARFProgram dprog = new DWARFProgram(currentProgram, importOptions, dsp)) {
 			dprog.init(monitor);
 			addSourceLineInfo(dprog);
 		}
@@ -73,13 +72,11 @@ public class DWARFLineInfoSourceMapScript extends GhidraScript {
 
 	private void addSourceLineInfo(DWARFProgram dprog)
 			throws CancelledException, IOException, LockException, AddressOverflowException {
-		BinaryReader reader = dprog.getDebugLineBR();
-		if (reader == null) {
+		if (!dprog.getDIEContainer().hasLineInfo()) {
 			popup("Unable to get reader for debug line info");
 			return;
 		}
-		ExternalDebugInfo extDebugInfo = ExternalDebugInfo.fromProgram(dprog.getGhidraProgram());
-		boolean hasBuildId = extDebugInfo != null && extDebugInfo.hasBuildId();
+		BuildIdDebugInfo buildId = BuildIdDebugInfo.fromProgram(dprog.getGhidraProgram());
 		ExternalDebugFilesService edfs =
 			ExternalDebugFilesService.forProgram(dprog.getGhidraProgram());
 
@@ -110,9 +107,9 @@ public class DWARFLineInfoSourceMapScript extends GhidraScript {
 					SourceFile sFile = new SourceFile(path, type, sfi.md5());
 					sourceManager.addSourceFile(sFile);
 					sourceFileInfoToSourceFile.put(sfi, sFile);
-					if (hasBuildId) {
-						ExternalDebugInfo srcFileDebugInfo =
-							extDebugInfo.withType(ObjectType.SOURCE, path);
+					if (buildId != null) {
+						BuildIdDebugInfo srcFileDebugInfo =
+							buildId.withType(ObjectType.SOURCE, path);
 						File srcFile = edfs.find(srcFileDebugInfo, monitor);
 						if (srcFile != null) {
 							println("Source file: " + srcFile);
@@ -127,7 +124,7 @@ public class DWARFLineInfoSourceMapScript extends GhidraScript {
 					continue;
 				}
 			}
-			sourceInfo.addAll(cu.getLine().getAllSourceFileAddrInfo(cu, reader));
+			sourceInfo.addAll(cu.getLine().getAllSourceFileAddrInfo(cu));
 		}
 
 		monitor.setIndeterminate(true);

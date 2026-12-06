@@ -1,4 +1,5 @@
 ##VERSION: 2.0
-##MODULE IP: JSch License
 Module.manifest||GHIDRA||||END|
 README.md||GHIDRA||||END|
+src/main/help/help/TOC_Source.xml||GHIDRA||||END|
+src/main/help/help/topics/EmulationTaintInjectionServicePlugin/EmulationTaintInjectionServicePlugin.html||GHIDRA||||END|

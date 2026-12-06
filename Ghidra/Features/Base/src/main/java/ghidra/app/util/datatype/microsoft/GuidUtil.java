@@ -4,9 +4,9 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *      http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -17,6 +17,7 @@ package ghidra.app.util.datatype.microsoft;
 
 import java.io.*;
 import java.util.Hashtable;
+import java.util.HexFormat;
 
 import generic.jar.ResourceFile;
 import ghidra.docking.settings.SettingsImpl;
@@ -226,17 +227,17 @@ public class GuidUtil {
 		}
 
 		String guidString;
-		guidString = Conv.toHexString((int) data[0]) + delim;
-		guidString += Conv.toHexString((short) (data[1])) + delim;
-		guidString += Conv.toHexString((short) (data[1] >> 16)) + delim;
+		guidString = HexFormat.of().toHexDigits((int) data[0]) + delim;
+		guidString += HexFormat.of().toHexDigits((short) (data[1])) + delim;
+		guidString += HexFormat.of().toHexDigits((short) (data[1] >> 16)) + delim;
 		for (int i = 0; i < 4; i++) {
-			guidString += Conv.toHexString((byte) (data[2] >> i * 8));
+			guidString += HexFormat.of().toHexDigits((byte) (data[2] >> i * 8));
 			if (i == 1) {
 				guidString += delim;
 			}
 		}
 		for (int i = 0; i < 4; i++) {
-			guidString += Conv.toHexString((byte) (data[3] >> i * 8));
+			guidString += HexFormat.of().toHexDigits((byte) (data[3] >> i * 8));
 		}
 		// retVal = retVal.toUpperCase();
 		if (validate && !NewGuid.isOKForGUID(bytes, 0)) {
@@ -268,24 +269,24 @@ public class GuidUtil {
 		}
 
 		String guidString;
-		guidString = Conv.toHexString((int) data[0]) + delim;
-		guidString += Conv.toHexString((short) (data[1])) + delim;
-		guidString += Conv.toHexString((short) (data[1] >> 16)) + delim;
+		guidString = HexFormat.of().toHexDigits((int) data[0]) + delim;
+		guidString += HexFormat.of().toHexDigits((short) (data[1])) + delim;
+		guidString += HexFormat.of().toHexDigits((short) (data[1] >> 16)) + delim;
 		for (int i = 0; i < 4; i++) {
-			guidString += Conv.toHexString((byte) (data[2] >> i * 8));
+			guidString += HexFormat.of().toHexDigits((byte) (data[2] >> i * 8));
 			if (i == 1) {
 				guidString += delim;
 			}
 		}
 		for (int i = 0; i < 4; i++) {
-			guidString += Conv.toHexString((byte) (data[3] >> i * 8));
+			guidString += HexFormat.of().toHexDigits((byte) (data[3] >> i * 8));
 		}
 		// retVal = retVal.toUpperCase();
 
 		guidString += " v";
-		versionData[0] = (bytes[17] << 8) + bytes[16];
+		versionData[0] = (Byte.toUnsignedInt(bytes[17]) << 8) | Byte.toUnsignedInt(bytes[16]);
 		guidString += Integer.toString(versionData[0]) + ".";
-		versionData[1] = (bytes[19] << 8) + bytes[18];
+		versionData[1] = (Byte.toUnsignedInt(bytes[19]) << 8) | Byte.toUnsignedInt(bytes[18]);
 		guidString += Integer.toString(versionData[1]);
 
 		if (validate && !NewGuid.isOKForGUID(bytes, 0)) {

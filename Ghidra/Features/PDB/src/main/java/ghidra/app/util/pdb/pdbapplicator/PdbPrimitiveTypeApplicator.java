@@ -19,6 +19,7 @@ import java.util.*;
 
 import ghidra.app.util.bin.format.pdb2.pdbreader.PdbLog;
 import ghidra.app.util.bin.format.pdb2.pdbreader.type.PrimitiveMsType;
+import ghidra.program.database.data.DataTypeUtilities;
 import ghidra.program.model.data.*;
 import ghidra.util.exception.AssertException;
 
@@ -462,8 +463,9 @@ public class PdbPrimitiveTypeApplicator {
 	}
 
 	private DataType createTypedef(String name, DataType dataType) {
-		DataType typedefDataType = new TypedefDataType(name, dataType);
-		return resolve(typedefDataType);
+		TypeDef typedefDataType = new TypedefDataType(name, dataType);
+		DataType dt = DataTypeUtilities.getTypedefReplacement(typedefDataType, true);
+		return resolve(dt);
 	}
 
 	DataType createTypedefNamedSizedType(String name, int size) {
@@ -566,7 +568,7 @@ public class PdbPrimitiveTypeApplicator {
 	}
 
 	DataType get32BitComplexType() {
-		return getComplexType(4);
+		return getComplexType(32);
 	}
 
 	DataType get32BitPartialPrecisionComplexType() {
@@ -578,11 +580,11 @@ public class PdbPrimitiveTypeApplicator {
 	}
 
 	DataType get64BitComplexType() {
-		return getComplexType(8);
+		return getComplexType(64);
 	}
 
 	DataType get80BitComplexType() {
-		return getComplexType(10);
+		return getComplexType(80);
 	}
 
 	DataType get128BitComplexType() {

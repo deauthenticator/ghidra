@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import ghidra.app.util.DataTypeNamingUtil;
+import ghidra.app.util.SymbolPath;
 import ghidra.app.util.bin.format.pdb2.pdbreader.PdbException;
 import ghidra.app.util.bin.format.pdb2.pdbreader.RecordNumber;
 import ghidra.app.util.bin.format.pdb2.pdbreader.type.*;
@@ -79,8 +80,9 @@ public abstract class AbstractFunctionTypeApplier extends MsDataTypeApplier {
 	/**
 	 * Processes containing class if one exists
 	 * @param type the PDB type being inspected
+	 * @return symbol path of containing type; {@code null} if does not exist
 	 */
-	protected abstract void processContainingType(AbstractMsType type);
+	protected abstract SymbolPath processContainingType(AbstractMsType type);
 
 	/**
 	 * Returns if known to be a constructor.
@@ -156,8 +158,8 @@ public abstract class AbstractFunctionTypeApplier extends MsDataTypeApplier {
 		}
 	}
 
-	private boolean setArguments(FunctionDefinitionDataType functionDefinition, AbstractMsType type)
-			throws CancelledException, PdbException {
+	private boolean setArguments(FunctionDefinitionDataType functionDefinition, AbstractMsType type,
+			CallingConvention convention) throws CancelledException, PdbException {
 
 		List<RecordNumber> args = getArgsRecordNumbers(type);
 
@@ -168,8 +170,11 @@ public abstract class AbstractFunctionTypeApplier extends MsDataTypeApplier {
 
 			AbstractMsType argMsType = applicator.getTypeRecord(arg);
 			if (argMsType instanceof PrimitiveMsType primitive && primitive.isNoType()) {
-				// Arguments list is empty. (There better not have been any arguments up until
-				//  now.)
+				// When not empty, a trailing T_NOTYPE signifies varargs, but only for
+				// valid calling conventions
+				if (parameterCount > 0 || callingConventionAllowsVarargs(convention)) {
+					functionDefinition.setVarArgs(true);
+				}
 				break;
 			}
 
@@ -213,6 +218,20 @@ public abstract class AbstractFunctionTypeApplier extends MsDataTypeApplier {
 		return true;
 	}
 
+	/**
+	 * Validates the calling convention to ensure unprototyped (e.g., f())
+	 * __stdcall or __fastcall records aren't incorrectly flagged as variadic
+	 */
+	private boolean callingConventionAllowsVarargs(CallingConvention convention) {
+		if (convention == null) {
+			return true;
+		}
+		// Allow all others; note that if they do not permit variadic, the data wouldn't
+		// show it anyways, so no harm
+		return convention != CallingConvention.NEAR_STD &&
+			convention != CallingConvention.NEAR_FAST;
+	}
+
 	@Override
 	boolean apply(AbstractMsType type) throws CancelledException, PdbException {
 
@@ -220,22 +239,33 @@ public abstract class AbstractFunctionTypeApplier extends MsDataTypeApplier {
 			return false;
 		}
 
+		SymbolPath spContainer = processContainingType(type);
+
+		CategoryPath cpFunction = getFunctionCategoryPath(spContainer);
 		FunctionDefinitionDataType functionDefinition = new FunctionDefinitionDataType(
-			applicator.getAnonymousFunctionsCategory(), "_func", applicator.getDataTypeManager());
+			cpFunction, "_func", applicator.getDataTypeManager());
 
-		processContainingType(type);
-		setReturnType(functionDefinition, type);
-		setArguments(functionDefinition, type);
 		Pointer thisPointer = getThisPointer(type);
-
 		CallingConvention convention = getCallingConvention(type);
 		setCallingConvention(functionDefinition, convention, thisPointer);
+		setReturnType(functionDefinition, type);
+		setArguments(functionDefinition, type, convention);
 
 		DataTypeNamingUtil.setMangledAnonymousFunctionName(functionDefinition);
 		DataType dataType = functionDefinition;
 
 		applicator.putDataType(type, dataType);
 		return true;
+	}
+
+	private CategoryPath getFunctionCategoryPath(SymbolPath spContainer) {
+		CategoryPath cpStandard = applicator.getAnonymousFunctionsCategory();
+		if (spContainer == null) {
+			return cpStandard;
+		}
+		CategoryPath cpContainer = applicator.getCategory(spContainer);
+		// Add the "standard" name to the container path
+		return cpContainer.extend(cpStandard.getName());
 	}
 
 	/**

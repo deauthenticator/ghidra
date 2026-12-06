@@ -18,8 +18,11 @@ package ghidra.app.plugin.core.function.editor;
 import java.util.*;
 
 import ghidra.app.services.DataTypeManagerService;
+import ghidra.app.util.NamespaceUtils;
+import ghidra.app.util.SymbolPath;
 import ghidra.app.util.cparser.C.ParseException;
 import ghidra.app.util.parser.FunctionSignatureParser;
+import ghidra.app.util.parser.FunctionSignatureParser.FsParseResult;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.data.*;
 import ghidra.program.model.lang.Register;
@@ -61,7 +64,7 @@ public class FunctionEditorModel {
 		this.dataTypeManagerService = service;
 		this.function = function;
 		this.program = function.getProgram();
-		functionData = new FunctionData(function);
+		this.functionData = new FunctionData(function);
 		this.originalFunctionData = new FunctionDataView(functionData);
 		validate();
 	}
@@ -118,6 +121,7 @@ public class FunctionEditorModel {
 				"Signature transformed due to auto-params and/or forced-indirect storage change";
 			isSignatureTransformed = false; // one-shot message
 		}
+
 		isValid =
 			hasValidName() && hasValidReturnType() && hasValidReturnStorage() && hasValidParams();
 		hasSignificantParameterChanges = false;
@@ -256,7 +260,7 @@ public class FunctionEditorModel {
 	 * {@link VariableUtilities#checkVariableConflict(List, Variable, VariableStorage, VariableConflictHandler)}
 	 * @param conflicts parameters whose storage conflicts
 	 * @return return false to indicate conflicts have not been resolved and additional checks
-	 * should be disconctinued.
+	 * should be discontinued.
 	 * @see VariableConflictHandler
 	 */
 	private boolean handleConflicts(List<Variable> conflicts) {
@@ -402,6 +406,18 @@ public class FunctionEditorModel {
 			return;
 		}
 		functionData.setName(name.trim());
+		notifyDataChanged();
+	}
+
+	Namespace getNamespace() {
+		return functionData.getNamespace();
+	}
+
+	void setNamespace(Namespace ns) {
+		if (getNamespace().equals(ns)) {
+			return;
+		}
+		functionData.setNamespace(ns);
 		notifyDataChanged();
 	}
 
@@ -742,9 +758,12 @@ public class FunctionEditorModel {
 		if (b == canUseCustomStorage()) {
 			return;
 		}
+
 		functionData.setUseCustomStorage(b);
-		isSignatureTransformed = !functionData.getFunctionSignatureText()
-				.equals(originalFunctionData.getFunctionSignatureText());
+
+		String signatureText = functionData.getFunctionSignatureText();
+		String originalSignatureText = originalFunctionData.getFunctionSignatureText();
+		isSignatureTransformed = !signatureText.equals(originalSignatureText);
 		notifyDataChanged();
 	}
 
@@ -777,6 +796,12 @@ public class FunctionEditorModel {
 			String name = functionData.getName();
 			if (!name.equals(function.getName())) {
 				function.setName(name, SourceType.USER_DEFINED);
+			}
+
+			Namespace newNamespace = functionData.getNamespace();
+			Namespace currentNamespace = function.getParentNamespace();
+			if (!Objects.equals(newNamespace, currentNamespace)) {
+				function.setParentNamespace(newNamespace);
 			}
 
 			boolean isInline = functionData.isInline();
@@ -820,23 +845,29 @@ public class FunctionEditorModel {
 				if (!hasSignificantParameterChanges &&
 					functionData.hasParameterNamesChanged(originalFunctionData)) {
 
+					// Names may move between parameters (e.g., when two parameters of the same type
+					// are swapped), so first give each renamed parameter its default name, then the
+					// new name, to avoid a temporary duplicate
+					List<Parameter> renamed = new ArrayList<>();
+					List<String> newNames = new ArrayList<>();
 					for (ParamInfo paramInfo : functionData.getParameters()) {
 						Parameter param = function.getParameter(paramInfo.getOrdinal());
-						if (param != null) {
-							if (param.getSymbol().isDeleted()) {
-								// concurrent removal of param - must do full update
-								break;
-							}
-							param.setName(paramInfo.getName(), SourceType.USER_DEFINED);
+						if (param != null && !param.isAutoParameter() &&
+							!param.getName().equals(paramInfo.getName())) {
+							renamed.add(param);
+							newNames.add(paramInfo.getName());
 						}
+					}
+					for (Parameter param : renamed) {
+						param.setName(null, SourceType.DEFAULT);
+					}
+					for (int i = 0; i < renamed.size(); i++) {
+						renamed.get(i).setName(newNames.get(i), SourceType.USER_DEFINED);
 					}
 				}
 
 				return true;
 			}
-
-			SourceType sigSource =
-				hasSignificantParameterChanges ? SourceType.USER_DEFINED : SourceType.ANALYSIS;
 
 			SymbolTable symbolTable = program.getSymbolTable();
 
@@ -854,18 +885,16 @@ public class FunctionEditorModel {
 			}
 
 			// TODO: How should we handle conflicts with locals?
+			SourceType sigSource =
+				hasSignificantParameterChanges ? SourceType.USER_DEFINED : SourceType.ANALYSIS;
 			function.updateFunction(callingConventionName,
 				functionData.getReturnInfo().getParameter(SourceType.DEFAULT), params,
 				useCustomStorage ? FunctionUpdateType.CUSTOM_STORAGE
 						: FunctionUpdateType.DYNAMIC_STORAGE_FORMAL_PARAMS,
 				true, sigSource);
 		}
-		catch (DuplicateNameException e) {
-			Msg.showError(this, null, "Function Edit Error", e.getMessage());
-			return false;
-		}
-		catch (InvalidInputException e) {
-			Msg.showError(this, null, "Function Edit Error", e.getMessage());
+		catch (Exception e) {
+			Msg.showError(this, null, "Function Edit Error", e.getMessage(), e);
 			return false;
 		}
 
@@ -873,8 +902,18 @@ public class FunctionEditorModel {
 	}
 
 	private FunctionSignature getFunctionSignature() {
-		FunctionDefinitionDataType funDt = new FunctionDefinitionDataType(getName());
+		ProgramBasedDataTypeManager dtm = program.getDataTypeManager();
+		FunctionDefinitionDataType funDt = new FunctionDefinitionDataType(getName(), dtm);
 		funDt.setReturnType(getFormalReturnType());
+
+		String ccName = getCallingConventionName();
+		try {
+			funDt.setCallingConvention(ccName);
+		}
+		catch (InvalidInputException e) {
+			// shouldn't happen; should already be validated
+		}
+
 		List<ParameterDefinition> params = new ArrayList<>();
 
 		for (ParamInfo paramInfo : getParameters()) {
@@ -913,7 +952,7 @@ public class FunctionEditorModel {
 		return dt1.getLength() == dt2.getLength();
 	}
 
-	public void setFunctionData(FunctionDefinitionDataType functionDefinition) {
+	public void setFunctionData(Namespace ns, FunctionDefinitionDataType functionDefinition) {
 
 		setName(functionDefinition.getName());
 
@@ -948,6 +987,8 @@ public class FunctionEditorModel {
 		selectedParams.clear();
 
 		functionData.updateParameterAndReturnStorage();
+
+		functionData.setNamespace(ns);
 
 		notifyDataChanged();
 	}
@@ -1016,21 +1057,59 @@ public class FunctionEditorModel {
 	}
 
 	void parseSignatureFieldText() throws ParseException, CancelledException {
-		FunctionSignatureParser parser =
-			new FunctionSignatureParser(program.getDataTypeManager(), dataTypeManagerService);
-		FunctionDefinitionDataType f = parser.parse(getFunctionSignature(), signatureFieldText);
+		ProgramBasedDataTypeManager dtm = program.getDataTypeManager();
+		FunctionSignatureParser parser = new FunctionSignatureParser(dtm, dataTypeManagerService);
 
-		// Preserve calling convention and noreturn flag from current model
+		FunctionSignature functionSignature = getFunctionSignature();
+		FsParseResult result = parser.parseWithNamespace(functionSignature, signatureFieldText);
+		FunctionDefinitionDataType f = result.functionDefinition();
+
+		// Preserve no return flag from current model
 		f.setNoReturn(functionData.hasNoReturn());
-		try {
-			f.setCallingConvention(getCallingConventionName());
-		}
-		catch (InvalidInputException e) {
-			// ignore
+
+		// if the parsing did not apply a calling convention, then use the value from the combo box
+		String newName = f.getCallingConventionName();
+		if (newName == null) {
+			try {
+				String ccName = getCallingConventionName();
+				f.setCallingConvention(ccName);
+			}
+			catch (InvalidInputException e) {
+				// ignore
+			}
 		}
 
-		setFunctionData(f);
+		// We allow the user to omit the namespace when parsing the signature.   If the value is 
+		// null, then don't change the current value.  Assume any non-null value is a valid choice.
+		Namespace ns = functionData.getNamespace();
+		SymbolPath nsPath = result.namespace();
+		if (nsPath != null) {
+			ns = createNamespace(result.namespace());
+		}
+
+		setFunctionData(ns, f);
+
 		isInParsingMode = false;
+	}
+
+	private Namespace createNamespace(SymbolPath path) throws ParseException {
+
+		if (path == null) {
+			return program.getGlobalNamespace();
+		}
+
+		String nsText = path.getPath();
+		return program.withTransaction("Create Namespace", () -> {
+			Namespace globalNs = program.getGlobalNamespace();
+			try {
+				return NamespaceUtils.createNamespaceHierarchy(nsText, globalNs, program,
+					SourceType.USER_DEFINED);
+
+			}
+			catch (InvalidInputException e) {
+				throw new ParseException("Invalid Namespace name: " + nsText);
+			}
+		});
 	}
 
 	int getFunctionNameStartPosition() {

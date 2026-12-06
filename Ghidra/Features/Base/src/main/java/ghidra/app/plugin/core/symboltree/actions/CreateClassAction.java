@@ -4,9 +4,9 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *      http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -20,9 +20,8 @@ import javax.swing.tree.TreePath;
 import docking.action.MenuData;
 import docking.widgets.tree.GTree;
 import docking.widgets.tree.GTreeNode;
-import ghidra.app.plugin.core.symboltree.SymbolTreeActionContext;
-import ghidra.app.plugin.core.symboltree.SymbolTreePlugin;
-import ghidra.app.plugin.core.symboltree.nodes.ClassCategoryNode;
+import ghidra.app.plugin.core.symboltree.*;
+import ghidra.app.plugin.core.symboltree.nodes.NamespaceCategoryNode;
 import ghidra.app.plugin.core.symboltree.nodes.SymbolNode;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Program;
@@ -33,12 +32,21 @@ import ghidra.util.exception.InvalidInputException;
 
 public class CreateClassAction extends SymbolTreeContextAction {
 
+	private SymbolTreePlugin plugin;
+
 	public CreateClassAction(SymbolTreePlugin plugin, String group, String subGroup) {
 		super("Create Class", plugin.getName());
+		this.plugin = plugin;
 		MenuData menuData = new MenuData(new String[] { "Create Class" }, group);
 		menuData.setMenuSubGroup(subGroup);
 		setPopupMenuData(menuData);
 		setEnabled(false);
+	}
+
+	@Override
+	public void dispose() {
+		this.plugin = null;
+		super.dispose();
 	}
 
 	@Override
@@ -61,20 +69,18 @@ public class CreateClassAction extends SymbolTreeContextAction {
 		}
 
 		Object object = selectionPaths[0].getLastPathComponent();
-		if (object instanceof ClassCategoryNode) {
+		if (object instanceof NamespaceCategoryNode) {
 			return true;
 		}
-		else if (object instanceof SymbolNode) {
-			SymbolNode symbolNode = (SymbolNode) object;
-			Symbol symbol = symbolNode.getSymbol();
-			SymbolType symbolType = symbol.getSymbolType();
-			if (symbolType == SymbolType.NAMESPACE) {
-				// allow SymbolType to perform additional checks
-				Namespace parentNamespace = (Namespace) symbol.getObject();
-				return SymbolType.CLASS.isValidParent(context.getProgram(), parentNamespace,
-					Address.NO_ADDRESS, parentNamespace.isExternal());
-			}
-			return (symbolType == SymbolType.CLASS || symbolType == SymbolType.LIBRARY);
+		if (!(object instanceof SymbolNode symbolNode)) {
+			return false;
+		}
+
+		Symbol symbol = symbolNode.getSymbol();
+		Object parent = symbol.getObject();
+		if (parent instanceof Namespace namespace) {
+			return SymbolType.CLASS.isValidParent(context.getProgram(), namespace,
+				Address.NO_ADDRESS);
 		}
 		return false;
 	}
@@ -85,7 +91,6 @@ public class CreateClassAction extends SymbolTreeContextAction {
 		Program program = context.getProgram();
 		Namespace parent = program.getGlobalNamespace();
 		GTreeNode node = (GTreeNode) selectionPaths[0].getLastPathComponent();
-
 		if (node instanceof SymbolNode) {
 			Symbol symbol = ((SymbolNode) node).getSymbol();
 			parent = (Namespace) symbol.getObject();
@@ -94,19 +99,21 @@ public class CreateClassAction extends SymbolTreeContextAction {
 			}
 		}
 
-		final String newClassName = createClass(program, parent);
+		String newClassName = createClass(program, parent);
 		if (newClassName == null) {
 			// error occurred
 			return;
 		}
-		program.flushEvents();
-		context.getSymbolTree().startEditing(node, newClassName);
+
+		SymbolTreeProvider provider = plugin.getProvider();
+		provider.editNode(node, newClassName);
 	}
 
 	private String createClass(Program program, Namespace parent) {
-		String newClassName = "NewClass";
-		int transactionID = program.startTransaction("Create Class");
-		try {
+
+		return program.withTransaction("Create Class", () -> {
+
+			String newClassName = "NewClass";
 			SymbolTable symbolTable = program.getSymbolTable();
 			int oneUp = 0;
 			Namespace namespace = null;
@@ -123,11 +130,8 @@ public class CreateClassAction extends SymbolTreeContextAction {
 					return null;
 				}
 			}
-		}
-		finally {
-			program.endTransaction(transactionID, true);
-		}
 
-		return newClassName;
+			return newClassName;
+		});
 	}
 }

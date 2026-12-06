@@ -53,6 +53,9 @@ public class GoBaseType implements StructureVerifier {
 	@EOLComment("flags")
 	private int tflag;
 
+	@FieldMapping(fieldName = {"align", "Align_"})
+	private int align;
+
 	@FieldMapping(fieldName = {"kind", "Kind_"})
 	@EOLComment
 	private int kind;
@@ -73,6 +76,20 @@ public class GoBaseType implements StructureVerifier {
 	}
 
 	/**
+	 * {@return the number of bytes of this type that contain pointer data}
+	 */
+	public long getPtrBytes() {
+		return ptrdata;
+	}
+
+	/**
+	 * {@return the alignment of the type being defined by this structure}
+	 */
+	public int getAlign() {
+		return align;
+	}
+
+	/**
 	 * {@return the {@link GoKind} enum assigned to this type definition}
 	 */
 	public GoKind getKind() {
@@ -83,7 +100,7 @@ public class GoBaseType implements StructureVerifier {
 	 * {@return the {@link GoTypeFlag}s assigned to this type definition}
 	 */
 	public Set<GoTypeFlag> getFlags() {
-		return GoTypeFlag.parseFlags(tflag);
+		return GoTypeFlag.parseFlags(tflag, programContext.getGoVer());
 	}
 
 	/**
@@ -98,7 +115,7 @@ public class GoBaseType implements StructureVerifier {
 	 * structure}
 	 */
 	public boolean hasUncommonType() {
-		return GoTypeFlag.Uncommon.isSet(tflag);
+		return GoTypeFlag.Uncommon.isSet(tflag, programContext.getGoVer());
 	}
 
 	/**
@@ -115,7 +132,9 @@ public class GoBaseType implements StructureVerifier {
 	 */
 	public String getName() {
 		String s = programContext.getSafeName(this::getGoName, this, "").getName();
-		return GoTypeFlag.ExtraStar.isSet(tflag) && s.startsWith("*") ? s.substring(1) : s;
+		return GoTypeFlag.ExtraStar.isSet(tflag, programContext.getGoVer()) && s.startsWith("*")
+				? s.substring(1)
+				: s;
 	}
 
 	/**

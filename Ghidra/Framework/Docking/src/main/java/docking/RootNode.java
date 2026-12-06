@@ -16,14 +16,14 @@
 package docking;
 
 import java.awt.*;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
-import java.util.*;
+import java.awt.event.*;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import javax.swing.*;
 
-import org.jdom.Element;
+import org.jdom2.Element;
 
 import generic.util.WindowUtilities;
 import ghidra.framework.OperatingSystem;
@@ -277,7 +277,8 @@ class RootNode extends WindowNode {
 			}
 			child.parent = this;
 		}
-		placeholder.getNode().add(placeholder);
+
+		node.add(placeholder);
 	}
 
 	/**
@@ -504,19 +505,10 @@ class RootNode extends WindowNode {
 		frame.setBounds(bounds);
 		windowWrapper.setLastBounds(bounds);
 
-		Swing.runLater(() -> {
-			// On some systems setting the bounds will interfere with setting the extended state. 
-			// Run this later to ensure the extended state is applied after setting the bounds.  
-			// Executing in this order allows the bounds we set above to be used when the user
-			// transitions out of the maximized state.
-			frame.setExtendedState(extendedState);
-		});
+		setExtendedState(frame, extendedState);
 
 		List<ComponentPlaceholder> restoredPlaceholders = new ArrayList<>();
-		Iterator<?> elementIterator = rootNodeElement.getChildren().iterator();
-		while (elementIterator.hasNext()) {
-			Element elem = (Element) elementIterator.next();
-
+		for (Element elem : rootNodeElement.getChildren()) {
 			if (elem.getName().equals("WINDOW_NODE")) {
 				Node node = new DetachedWindowNode(elem, winMgr, this, dropTargetFactory,
 					restoredPlaceholders);
@@ -530,6 +522,30 @@ class RootNode extends WindowNode {
 		}
 
 		return restoredPlaceholders;
+	}
+
+	private void setExtendedState(JFrame frame, int extendedState) {
+
+		// Some OS window managers do not support the iconified state. We should be able to check
+		// that with this call:
+		// 		Toolkit.getDefaultToolKit().isFrameStateSupported(Frame.ICONIFIED))
+		// However, it seems that does not always work correctly. For now, disable our support for
+		// minimized here. We can revisit as requested.
+		//
+		// It seems simple enough to just check for the ICONIFIED state directly, rather that 
+		// checking for a compound state.
+		if (extendedState == Frame.ICONIFIED) {
+			extendedState = Frame.NORMAL;
+		}
+
+		int state = extendedState;
+		Swing.runLater(() -> {
+			// On some systems setting the bounds will interfere with setting the extended state. 
+			// Run this later to ensure the extended state is applied after setting the bounds.  
+			// Executing in this order allows the bounds we set above to be used when the user
+			// transitions out of the maximized state.
+			frame.setExtendedState(state);
+		});
 	}
 
 	private void detachChild() {
@@ -668,22 +684,10 @@ class RootNode extends WindowNode {
 		abstract String getTitle();
 
 		/**
-		 * Stores the given bounds if they are not the maximized bounds
+		 * Stores the given bounds.  These should not be the maximized bounds.
 		 * @param bounds the bounds
 		 */
 		public void setLastBounds(Rectangle bounds) {
-			Rectangle screenBounds = WindowUtilities.getScreenBounds(getWindow());
-			if (screenBounds == null) {
-				return;
-			}
-
-			Rectangle boundsSize = new Rectangle(bounds.getSize());
-			Rectangle screenSize = new Rectangle(screenBounds.getSize());
-			if (boundsSize.contains(screenSize)) {
-				// This can happen when the bounds being set are the full screen bounds.  We only 
-				// wish to save the non-maximized bounds.
-				return;
-			}
 			this.lastBounds = bounds;
 		}
 
@@ -727,11 +731,6 @@ class RootNode extends WindowNode {
 					winMgr.setActive(wrappedDialog, true);
 				}
 
-				@Override
-				public void windowStateChanged(WindowEvent e) {
-					// this is called when transitioning in and out of the full-screen state
-					setLastBounds(wrappedDialog.getBounds());
-				}
 			};
 
 			dialog.addWindowListener(windowListener);
@@ -837,9 +836,24 @@ class RootNode extends WindowNode {
 				@Override
 				public void windowStateChanged(WindowEvent e) {
 					// this is called when transitioning in and out of the full-screen state
-					setLastBounds(wrappedFrame.getBounds());
+					int newState = e.getNewState();
+					if (newState != Frame.MAXIMIZED_BOTH) {
+						// don't save the bounds when in full-screen mode; these bounds are later 
+						// used to restore the non-full-screen state
+						setLastBounds(wrappedFrame.getBounds());
+					}
 				}
 			};
+
+			wrappedFrame.addComponentListener(new ComponentAdapter() {
+				@Override
+				public void componentMoved(ComponentEvent e) {
+					int state = wrappedFrame.getExtendedState();
+					if (state != Frame.MAXIMIZED_BOTH) {
+						setLastBounds(wrappedFrame.getBounds());
+					}
+				}
+			});
 
 			wrappedFrame.addWindowListener(windowListener);
 			wrappedFrame.addWindowStateListener(windowListener);

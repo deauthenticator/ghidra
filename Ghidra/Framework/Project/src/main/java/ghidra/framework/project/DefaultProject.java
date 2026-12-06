@@ -20,9 +20,9 @@ import java.net.URL;
 import java.util.*;
 import java.util.Map.Entry;
 
-import org.jdom.*;
-import org.jdom.input.SAXBuilder;
-import org.jdom.output.XMLOutputter;
+import org.jdom2.*;
+import org.jdom2.input.SAXBuilder;
+import org.jdom2.output.XMLOutputter;
 
 import ghidra.framework.client.RepositoryAdapter;
 import ghidra.framework.data.DefaultProjectData;
@@ -40,6 +40,7 @@ import ghidra.util.*;
 import ghidra.util.datastruct.WeakDataStructureFactory;
 import ghidra.util.datastruct.WeakSet;
 import ghidra.util.exception.DuplicateNameException;
+import ghidra.util.exception.NotFoundException;
 import ghidra.util.xml.GenericXMLOutputter;
 import ghidra.util.xml.XmlUtilities;
 
@@ -103,11 +104,13 @@ public class DefaultProject implements Project {
 	 * @param resetOwner if true, set the owner to the current user
 	 * @throws FileNotFoundException project directory not found
 	 * @throws IOException if I/O error occurs.
+	 * @throws NotFoundException if project does not exist
 	 * @throws NotOwnerException if userName is not the owner of the project.
 	 * @throws LockException if unable to establish project lock
 	 */
 	protected DefaultProject(DefaultProjectManager projectManager, ProjectLocator projectLocator,
-			boolean resetOwner) throws IOException, NotOwnerException, LockException {
+			boolean resetOwner)
+			throws IOException, NotFoundException, NotOwnerException, LockException {
 
 		this.projectManager = projectManager;
 		this.projectLocator = projectLocator;
@@ -254,13 +257,32 @@ public class DefaultProject implements Project {
 		c.setReadOnly(true);
 
 		StatusCode responseCode = c.getStatusCode();
-		if (responseCode == StatusCode.NOT_FOUND) {
-			throw new IOException(
-				"Project/repository not found: " + GhidraURL.getDisplayString(url));
-		}
-		if (responseCode == StatusCode.UNAUTHORIZED) {
-			// assume already informed
-			return null;
+		switch (responseCode) {
+			case OK:
+				break; // project data is established below 
+
+			case CANCELLED:
+				return null; // e.g., user cancelled password request
+
+			case UNAUTHORIZED:
+				throw new IOException("Authorization failure");
+
+			case NOT_FOUND:
+				throw new IOException("Project or repository not found");
+
+			case LOCKED:
+				// Local projects are only accessed read-only, this condition should not occur
+				throw new AssertionError("Unexpected local project lock condition");
+
+			case FORBIDDEN:
+				throw new IOException("Access denied by Server Allow List");
+
+			case UNAVAILABLE:
+				throw new IOException("Server connection error occured (see log files)");
+
+			default:
+				throw new IOException("Server connection error occured: " + responseCode);
+
 		}
 
 		DefaultProjectData veiwedProjectData = (DefaultProjectData) c.getProjectData();
@@ -485,7 +507,7 @@ public class DefaultProject implements Project {
 			while (it.hasNext()) {
 				Element elem = (Element) it.next();
 				String urlStr = elem.getAttributeValue("URL");
-				URL url = new URL(urlStr);
+				URL url = GhidraURL.toURL(urlStr);
 				try {
 					addProjectView(url, true);
 				}
@@ -578,7 +600,7 @@ public class DefaultProject implements Project {
 			File saveFile = new File(projectData.getProjectDir(), PROJECT_STATE);
 			OutputStream os = new FileOutputStream(saveFile);
 			Document doc = new Document(root);
-			XMLOutputter xmlOut = new GenericXMLOutputter();
+			XMLOutputter xmlOut = GenericXMLOutputter.getInstance();
 			xmlOut.output(doc, os);
 			os.close();
 
@@ -620,7 +642,10 @@ public class DefaultProject implements Project {
 		TransientDataManager.getTransients(list);
 		for (DomainFile df : list) {
 			if (df != null && df.isOpen()) {
-				openFiles.add(df);
+				DomainObject openDomainObject = df.getOpenedDomainObject(this);
+				if (openDomainObject.isChangeable() && !openDomainObject.isTemporary()) {
+					openFiles.add(df);
+				}
 			}
 		}
 		return openFiles;

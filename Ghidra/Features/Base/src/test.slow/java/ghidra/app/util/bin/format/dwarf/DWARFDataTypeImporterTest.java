@@ -15,7 +15,8 @@
  */
 package ghidra.app.util.bin.format.dwarf;
 
-import static ghidra.app.util.bin.format.dwarf.attribs.DWARFAttribute.*;
+import static ghidra.app.util.bin.format.dwarf.DWARFTag.*;
+import static ghidra.app.util.bin.format.dwarf.attribs.DWARFAttributeId.*;
 import static org.junit.Assert.*;
 
 import java.io.IOException;
@@ -23,6 +24,7 @@ import java.util.*;
 
 import org.junit.Test;
 
+import ghidra.app.util.bin.format.golang.rtti.types.GoKind;
 import ghidra.program.model.data.*;
 import ghidra.program.model.data.Enum;
 import ghidra.program.model.symbol.SymbolUtilities;
@@ -85,6 +87,35 @@ public class DWARFDataTypeImporterTest extends DWARFTestBase {
 	}
 
 	@Test
+	public void testGoComplexBaseType() throws CancelledException, IOException, DWARFException {
+		DebugInfoEntry c64DIE =
+			addGoBaseType("complex64", 8, DWARFEncoding.DW_ATE_complex_float, GoKind.Complex64);
+		DebugInfoEntry c128DIE =
+			addGoBaseType("complex128", 16, DWARFEncoding.DW_ATE_complex_float, GoKind.Complex128);
+		DebugInfoEntry cDIE = addBaseType("complex double", 16, DWARFEncoding.DW_ATE_complex_float);
+
+		importAllDataTypes();
+
+		assertTrue(baseOf(c64DIE) instanceof Complex8DataType);
+		assertTrue(baseOf(c128DIE) instanceof Complex16DataType);
+		assertFalse(baseOf(cDIE) instanceof AbstractComplexDataType);
+	}
+
+	private DebugInfoEntry addGoBaseType(String name, int size, int encoding, GoKind kind) {
+		ensureCompUnit();
+		return new DIECreator(dwarfProg, DW_TAG_base_type).addString(DW_AT_name, name)
+				.addInt(DW_AT_byte_size, size)
+				.addInt(DW_AT_encoding, encoding)
+				.addInt(DW_AT_go_kind, kind.ordinal())
+				.create();
+	}
+
+	private DataType baseOf(DebugInfoEntry die) {
+		DataType dt = dwarfDTM.getDataType(die.getOffset(), null);
+		return dt instanceof TypeDef td ? td.getBaseDataType() : dt;
+	}
+
+	@Test
 	public void testBaseTypeInt() throws CancelledException, IOException, DWARFException {
 		addTypedef("mytypedef", addInt());
 
@@ -120,22 +151,26 @@ public class DWARFDataTypeImporterTest extends DWARFTestBase {
 			throws CancelledException, IOException, DWARFException {
 		// test when int data type name has a bitsize string (8|16|32|64,etc)
 
-		addBaseType("uint32_t", 4, DWARFEncoding.DW_ATE_unsigned);
-		addBaseType("blah32blah", 4, DWARFEncoding.DW_ATE_signed);
+		DebugInfoEntry uint32tDIE = addBaseType("uint32_t", 4, DWARFEncoding.DW_ATE_unsigned);
+		DebugInfoEntry blah32DIE = addBaseType("blah32blah", 4, DWARFEncoding.DW_ATE_signed);
+
+		DebugInfoEntry structDIE = newStruct("mystruct", 100).create();
+		newMember(structDIE, "f1", uint32tDIE, 0).create();
+		newMember(structDIE, "f2", blah32DIE, 10).create();
 
 		importAllDataTypes();
 
-		DataType tddt = dataMgr.getDataType(dwarfRootCP, "uint32_t");
-		DataType baseTypeDT = ((TypeDef) tddt).getDataType();
+		Structure structdt = (Structure) dataMgr.getDataType(uncatCP, "mystruct");
 
-		assertFalse(baseTypeDT.hasLanguageDependantLength());
-		assertEquals(4, baseTypeDT.getLength());
-		assertTrue(baseTypeDT instanceof AbstractIntegerDataType);
-		assertTrue(((AbstractIntegerDataType) baseTypeDT).isSigned() == false);
+		DataType f1DT = structdt.getComponentAt(0).getDataType();
+		assertFalse(f1DT.hasLanguageDependantLength());
+		assertEquals(4, f1DT.getLength());
+		assertTrue(((AbstractIntegerDataType) f1DT).isSigned() == false);
+		assertTrue(f1DT instanceof UInt32TDataType);
 
-		DataType blahDT = dataMgr.getDataType(dwarfRootCP, "blah32blah");
-		assertFalse(blahDT.hasLanguageDependantLength());
-		assertEquals(4, blahDT.getLength());
+		DataType f2DT = structdt.getComponentAt(10).getDataType();
+		assertFalse(f2DT.hasLanguageDependantLength());
+		assertEquals(4, f2DT.getLength());
 	}
 
 	@Test
@@ -278,7 +313,7 @@ public class DWARFDataTypeImporterTest extends DWARFTestBase {
 		// test that cached types are handled correctly.
 		DebugInfoEntry int2DIE = addInt();
 		DebugInfoEntry structB_cu2 = newStruct("structB", 20).create();
-		long structA_cu2_offset = dwarfProg.getRelativeDIEOffset(2);
+		long structA_cu2_offset = dieContainer.getRelativeDIEOffset(2);
 		newMember(structB_cu2, "structAfield", structA_cu2_offset, 0).create();
 		newMember(structB_cu2, "guardfield", int2DIE, 16).create();
 
@@ -1289,7 +1324,7 @@ public class DWARFDataTypeImporterTest extends DWARFTestBase {
 
 		// hack to make a forward reference to a DIE that hasn't been created yet.
 		// This creates a hostile loop in the data type references.
-		long fwdDIE = dwarfProg.getRelativeDIEOffset(1);
+		long fwdDIE = dieContainer.getRelativeDIEOffset(1);
 		DebugInfoEntry constDIE =
 			new DIECreator(dwarfProg, DWARFTag.DW_TAG_const_type).addRef(DW_AT_type, fwdDIE)
 					.create();

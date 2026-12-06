@@ -21,8 +21,8 @@ import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.jdom.*;
-import org.jdom.input.SAXBuilder;
+import org.jdom2.*;
+import org.jdom2.input.SAXBuilder;
 
 import generic.jar.ResourceFile;
 import ghidra.program.model.lang.*;
@@ -55,14 +55,21 @@ public class DWARFRegisterMappingsManager {
 	 * 
 	 * @param lang {@link Language} to get the matching DWARF register mappings
 	 *            for
-	 * @return {@link DWARFRegisterMappings} instance, never null
-	 * @throws IOException if mapping not found or invalid
+	 * @return {@link DWARFRegisterMappings} instance, possibly the 
+	 *   {@link DWARFRegisterMappings#DUMMY empty dummy} instance if not found or invalid 
 	 */
-	public static synchronized DWARFRegisterMappings getMappingForLang(Language lang)
-			throws IOException {
+	public static synchronized DWARFRegisterMappings getMappingForLang(Language lang) {
 		DWARFRegisterMappings result = cache.get(lang.getLanguageID());
 		if (result == null) {
-			result = readMappingForLang(lang);
+			try {
+				result = readMappingForLang(lang);
+			}
+			catch (IOException e) {
+				Msg.warn(DWARFRegisterMappingsManager.class,
+					"Failed to read DWARF register mapping file: " +
+						Objects.requireNonNullElse(e.getMessage(), "unknown"));
+				result = DWARFRegisterMappings.DUMMY;
+			}
 			cache.put(lang.getLanguageID(), result);
 		}
 		return result;
@@ -175,14 +182,12 @@ public class DWARFRegisterMappingsManager {
 	 * Reads and populates map of dwarf reg numbers to ghidra register objects, and returns
 	 * the index of the dwarf stack pointer register.
 	 */
-	@SuppressWarnings("unchecked")
 	private static int readMappingsElem(Element regMappingsElem, Language lang,
 			Map<Integer, Register> dwarfRegisterMap) throws IOException {
 
 		int stackPointerIndex = -1;
 
-		for (Element regMappingElem : (List<Element>) regMappingsElem.getChildren(
-			"register_mapping")) {
+		for (Element regMappingElem : regMappingsElem.getChildren("register_mapping")) {
 
 			int dwarfRegNum =
 				XmlUtilities.parseBoundedIntAttr(regMappingElem, "dwarf", 0, Integer.MAX_VALUE);

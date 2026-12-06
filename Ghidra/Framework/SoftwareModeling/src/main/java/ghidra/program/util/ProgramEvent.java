@@ -47,15 +47,19 @@ public enum ProgramEvent implements EventType {
 	SYMBOL_ANCHOR_FLAG_CHANGED,			// a symbol's pinned status was changed
 	SYMBOL_PRIMARY_STATE_CHANGED,		// a symbol primary status changed
 	SYMBOL_RENAMED,						// a symbol was renamed
-	SYMBOL_SCOPE_CHANGED,				// the set of addresses associated with a symbol changed
+	SYMBOL_SCOPE_CHANGED,				// the namespace associated with a symbol changed
+	SYMBOL_LIBRARY_CHANGED,				// the library for this symbol changed
 	SYMBOL_ASSOCIATION_ADDED,			// a symbol association was added to a reference
 	SYMBOL_ASSOCIATION_REMOVED,			// a symbol association was removed from a reference
 	SYMBOL_DATA_CHANGED,				// some symbol property was changed 
 	SYMBOL_ADDRESS_CHANGED,				// the symbol's address changed (only applies to param and variables)
 
-	EXTERNAL_ENTRY_ADDED,				// an external entry point was added
-	EXTERNAL_ENTRY_REMOVED,				// an external entry point was removed
-	EXTERNAL_PATH_CHANGED,				// the external path name changed for an external program
+	EXTERNAL_ENTRY_ADDED,				// an external entry point was added (i.e., Export)
+	EXTERNAL_ENTRY_REMOVED,				// an external entry point was removed (i.e., Export)
+
+	//
+	// Events related to Library symbols and associated External Location
+	//
 	EXTERNAL_NAME_ADDED,				// an external program name was added
 	EXTERNAL_NAME_REMOVED,				// an external program name was removed
 	EXTERNAL_NAME_CHANGED,				// the name of an external program was changed

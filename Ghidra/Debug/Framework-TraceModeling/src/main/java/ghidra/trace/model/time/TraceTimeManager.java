@@ -19,7 +19,7 @@ import java.util.Collection;
 
 import ghidra.trace.model.Trace;
 import ghidra.trace.model.time.schedule.TraceSchedule;
-import ghidra.trace.model.time.schedule.TraceSchedule.TimeRadix;
+import ghidra.util.Radix;
 
 public interface TraceTimeManager {
 	/** The attribute key for controlling the time radix */
@@ -49,6 +49,22 @@ public interface TraceTimeManager {
 	 * @return the snapshot or {@code null}
 	 */
 	TraceSnapshot getMostRecentSnapshot(long snap);
+
+	/**
+	 * Get the most recent fork snapshot key since a given key
+	 * 
+	 * <p>
+	 * This searches the snapshots for one where {@link TraceSnapshot#isFork()} is true. Note that
+	 * conventionally, negative snaps are <em>scratch</em> space. If a non-negative snap is given,
+	 * then the return fork snap must also be non-negative, i.e., if no non-negative fork snapshot
+	 * is found, this will return 0, the initial snapshot. If a negative snap is given, then the
+	 * return fork snap must also be negative, i.e., if no negative fork snapshot is found, this
+	 * will return {@value Long#MIN_VALUE}, even if that snapshot does not actually exist.
+	 * 
+	 * @param snap the snapshot key
+	 * @return the fork snapshot key
+	 */
+	long getMostRecentFork(long snap);
 
 	/**
 	 * Get all snapshots with the given schedule
@@ -88,7 +104,6 @@ public interface TraceTimeManager {
 	 * this will ignore any snapshots whose version is less than the emulator cache version.
 	 * 
 	 * @param schedule the desired schedule
-	 * @param allowOpSteps whether to include snapshots with p-code op steps
 	 * @return the found snapshot, or null
 	 * @see Trace#getEmulatorCacheVersion()
 	 */
@@ -138,13 +153,13 @@ public interface TraceTimeManager {
 	 * 
 	 * @param radix the radix
 	 */
-	void setTimeRadix(TimeRadix radix);
+	void setTimeRadix(Radix radix);
 
 	/**
 	 * Get the radix for displaying and parsing time (snapshots and step counts)
 	 * 
-	 * @see #setTimeRadix(TimeRadix)
+	 * @see #setTimeRadix(Radix)
 	 * @return radix the radix
 	 */
-	TimeRadix getTimeRadix();
+	Radix getTimeRadix();
 }

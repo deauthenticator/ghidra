@@ -17,9 +17,9 @@
 //@category
 
 import java.io.*;
+import java.util.HexFormat;
 
 import ghidra.app.script.GhidraScript;
-import ghidra.util.Conv;
 
 public class BinaryToAsciiScript extends GhidraScript {
 
@@ -81,7 +81,7 @@ public class BinaryToAsciiScript extends GhidraScript {
 					out.append('\n');
 				}
 
-				out.write(Conv.toHexString(buffer[i]));
+				out.write(HexFormat.of().toHexDigits(buffer[i]));
 
 				++bytesWritten;
 			}

@@ -15,12 +15,11 @@
  */
 package ghidra.app.util.bin.format.dwarf;
 
-import static ghidra.app.util.bin.format.dwarf.attribs.DWARFAttribute.*;
+import static ghidra.app.util.bin.format.dwarf.attribs.DWARFAttributeId.*;
 
 import java.io.IOException;
 import java.util.*;
 
-import ghidra.app.util.bin.format.dwarf.attribs.DWARFAttribute;
 import ghidra.app.util.bin.format.dwarf.expression.*;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.data.*;
@@ -53,15 +52,18 @@ public class DWARFVariable {
 	 * @param diea {@link DIEAggregate} DW_TAG_formal_parameter
 	 * @param dfunc {@link DWARFFunction} that this parameter is attached to
 	 * @param paramOrdinal ordinal in containing list
+	 * @param includeStorage boolean flag, if true, storage info for the param will be read/computed
 	 * @return new parameter, never null, possibly without storage info 
 	 */
 	public static DWARFVariable readParameter(DIEAggregate diea, DWARFFunction dfunc,
-			int paramOrdinal) {
+			int paramOrdinal, boolean includeStorage) {
 
 		DWARFVariable dvar = new DWARFVariable(dfunc, diea);
 		dvar.isOutputParameter = diea.getBool(DW_AT_variable_parameter, false);
 		dvar.isThis = paramOrdinal == 0 && DWARFUtil.isThisParam(diea);
-		dvar.readParamStorage(diea);
+		if (includeStorage) {
+			dvar.readParamStorage(diea);
+		}
 
 		return dvar;
 	}
@@ -321,7 +323,7 @@ public class DWARFVariable {
 				return false;
 			}
 			if (res.getAddress().getOffset() == 0) {
-				if (diea.hasAttribute(DWARFAttribute.DW_AT_const_value)) {
+				if (diea.hasAttribute(DW_AT_const_value)) {
 					// skip without complaining global vars with a const value and bad location expression 
 					return false;
 				}
@@ -374,7 +376,8 @@ public class DWARFVariable {
 				return false;
 			}
 
-			if (prog.getImportOptions().isUseStaticStackFrameRegisterValue()) {
+			if (prog.getImportOptions().isUseStaticStackFrameRegisterValue() &&
+				prog.getRegisterMappings().isValid()) {
 				exprEvaluator.setValReader(exprEvaluator.withStaticStackRegisterValues(null,
 					prog.getRegisterMappings().getStackFrameRegisterOffset()));
 			}
@@ -400,6 +403,11 @@ public class DWARFVariable {
 
 			if (e instanceof DWARFExpressionValueException && expr != null) {
 				comment = expr.toString(cu);
+			}
+
+			if (e instanceof DWARFExpressionMissingRegisterInfoException) {
+				// don't log error because we already logged that the register info file is missing
+				return false;
 			}
 
 			importSummary.addProblematicDWARFExpression(e.getExpression());

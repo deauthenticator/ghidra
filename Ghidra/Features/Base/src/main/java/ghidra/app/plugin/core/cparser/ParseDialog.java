@@ -26,6 +26,8 @@ import javax.swing.*;
 import javax.swing.event.*;
 import javax.swing.table.TableModel;
 
+import org.apache.commons.lang3.StringUtils;
+
 import docking.*;
 import docking.action.*;
 import docking.widgets.OptionDialog;
@@ -46,7 +48,7 @@ import ghidra.framework.Application;
 import ghidra.framework.options.SaveState;
 import ghidra.framework.preferences.Preferences;
 import ghidra.framework.store.db.PackedDatabase;
-import ghidra.program.model.data.FileDataTypeManager;
+import ghidra.program.model.dtarchive.FileDataTypeArchive;
 import ghidra.program.model.lang.CompilerSpecID;
 import ghidra.program.model.lang.LanguageID;
 import ghidra.util.HelpLocation;
@@ -150,7 +152,7 @@ class ParseDialog extends ReusableDialogComponentProvider {
 	void writeState(SaveState saveState) {
 		// Get the current state if the dialog has been displayed
 		if (!initialBuild) {
-			ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+			ComboBoxItem item = comboBox.getSelectedItem();
 
 			currentProfileName = item.file.getName();
 			userDefined = item.isUserDefined;
@@ -172,10 +174,24 @@ class ParseDialog extends ReusableDialogComponentProvider {
 		if (initialBuild) {
 			return;
 		}
-		ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+		ComboBoxItem item = comboBox.getSelectedItem();
 		if (item.isChanged) {
-			processItemChanged(item);
+			promptAndSave(item);
 		}
+	}
+
+	boolean hasChanges() {
+		if (initialBuild) {
+			return false;
+		}
+
+		ComboBoxItem item = comboBox.getSelectedItem();
+		return item.isChanged;
+	}
+
+	boolean saveChanges() {
+		ComboBoxItem item = comboBox.getSelectedItem();
+		return promptAndSave(item);
 	}
 
 	@Override
@@ -255,7 +271,7 @@ class ParseDialog extends ReusableDialogComponentProvider {
 		});
 
 		tableListener = e -> {
-			ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+			ComboBoxItem item = comboBox.getSelectedItem();
 			item.isChanged = !initialBuild;
 			notifyContextChanged();
 		};
@@ -270,7 +286,7 @@ class ParseDialog extends ReusableDialogComponentProvider {
 			new ExtensionFileFilter(new String[] { "h" }, "C Header Files"));
 
 		parsePathTableListener = e -> {
-			ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+			ComboBoxItem item = comboBox.getSelectedItem();
 			item.isChanged = !initialBuild;
 			notifyContextChanged();
 			pathPanel.getTable().repaint();
@@ -423,43 +439,41 @@ class ParseDialog extends ReusableDialogComponentProvider {
 			return;
 		}
 
-		if (item.isUserDefined) {
-			if (OptionDialog.showOptionDialog(rootPanel, "Save Changes to Profile?",
-				"Profile " + item.file.getName() +
-					" has changed.\nDo you want to save your changes?",
-				"Yes", OptionDialog.QUESTION_MESSAGE) == OptionDialog.OPTION_ONE) {
-				save(item);
-			}
-		}
-		else {
-			if (OptionDialog.showOptionDialog(rootPanel, "Save Changes to Another Profile?",
-				"You have made changes to the default profile " + item.file.getName() +
-					",\nhowever, updating default profiles is not allowed." +
-					"\nDo you want to save your changes to another profile?",
-				"Yes", OptionDialog.QUESTION_MESSAGE) == OptionDialog.OPTION_ONE) {
-				saveAs(item);
-			}
-		}
+		promptAndSave(item);
 	}
 
-	private void processItemChanged(ComboBoxItem item) {
+	private boolean promptAndSave(ComboBoxItem item) {
+
 		if (item.isUserDefined) {
-			if (OptionDialog.showOptionDialog(rootPanel, "Save Changes to Profile?",
+			int choice = OptionDialog.showOptionDialog(rootPanel, "Save Changes to Profile?",
 				"Profile " + item.file.getName() +
 					" has changed.\nDo you want to save your changes?",
-				"Yes", OptionDialog.QUESTION_MESSAGE) == OptionDialog.OPTION_ONE) {
-				save(item);
+				"Yes", OptionDialog.QUESTION_MESSAGE);
+
+			if (choice == OptionDialog.CANCEL_OPTION) {
+				return false;
 			}
-		}
-		else {
-			if (OptionDialog.showOptionDialog(rootPanel, "Save Changes to Another Profile?",
-				"You have made changes to the default profile " + item.file.getName() +
-					",\nhowever, updating default profiles is not allowed." +
-					"\nDo you want to save your changes to another profile?",
-				"Yes", OptionDialog.QUESTION_MESSAGE) == OptionDialog.OPTION_ONE) {
-				saveAs(item);
+			if (choice != OptionDialog.OPTION_ONE) {
+				return true; // chose not to save; no failure
 			}
+
+			return save(item);
 		}
+
+		int choice = OptionDialog.showOptionDialog(rootPanel, "Save Changes to Another Profile?",
+			"You have made changes to the default profile " + item.file.getName() +
+				",\nhowever, updating default profiles is not allowed." +
+				"\nDo you want to save your changes to another profile?",
+			"Yes", OptionDialog.QUESTION_MESSAGE);
+
+		if (choice == OptionDialog.CANCEL_OPTION) {
+			return false;
+		}
+		if (choice != OptionDialog.OPTION_ONE) {
+			return true; // chose not to save; no failure
+		}
+
+		return saveAs(item);
 	}
 
 	private void addDocumentListener() {
@@ -485,7 +499,7 @@ class ParseDialog extends ReusableDialogComponentProvider {
 	}
 
 	private void itemChanged() {
-		ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+		ComboBoxItem item = comboBox.getSelectedItem();
 		if (item == null) {
 			return;
 		}
@@ -497,12 +511,12 @@ class ParseDialog extends ReusableDialogComponentProvider {
 		saveAction = new DockingAction("Save Profile", plugin.getName()) {
 			@Override
 			public void actionPerformed(ActionContext context) {
-				save((ComboBoxItem) comboBox.getSelectedItem());
+				save(comboBox.getSelectedItem());
 			}
 
 			@Override
 			public boolean isEnabledForContext(ActionContext context) {
-				ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+				ComboBoxItem item = comboBox.getSelectedItem();
 				return item.isChanged && item.isUserDefined;
 			}
 		};
@@ -516,7 +530,7 @@ class ParseDialog extends ReusableDialogComponentProvider {
 		saveAsAction = new DockingAction("Save Profile As", plugin.getName()) {
 			@Override
 			public void actionPerformed(ActionContext context) {
-				saveAs((ComboBoxItem) comboBox.getSelectedItem());
+				saveAs(comboBox.getSelectedItem());
 			}
 
 			@Override
@@ -577,7 +591,7 @@ class ParseDialog extends ReusableDialogComponentProvider {
 
 			@Override
 			public boolean isEnabledForContext(ActionContext context) {
-				ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+				ComboBoxItem item = comboBox.getSelectedItem();
 				return item.isUserDefined;
 			}
 		};
@@ -590,10 +604,11 @@ class ParseDialog extends ReusableDialogComponentProvider {
 	}
 
 	private void refresh() {
-		ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+		ComboBoxItem item = comboBox.getSelectedItem();
 		if (item.isChanged) {
-			processItemChanged(item);
+			promptAndSave(item);
 		}
+
 		comboBox.removeItemListener(comboItemListener);
 		itemList.clear();
 		comboModel.removeAllElements();
@@ -610,69 +625,76 @@ class ParseDialog extends ReusableDialogComponentProvider {
 	private void clear() {
 		pathPanel.clear();
 		parseOptionsField.setText("");
-		ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+		ComboBoxItem item = comboBox.getSelectedItem();
 		item.isChanged = true;
 	}
 
-	private void save(ComboBoxItem item) {
+	private boolean save(ComboBoxItem item) {
 		if (!item.isUserDefined) {
-			saveAs(item);
+			return saveAs(item);
 		}
-		else {
-			writeProfile(item.file);
-			item.isChanged = false;
-			notifyContextChanged();
-		}
+
+		writeProfile(item.file);
+		item.isChanged = false;
+		notifyContextChanged();
+		return true;
 	}
 
-	private void saveAs(ComboBoxItem item) {
+	// returns false if the operation was cancelled
+	private boolean saveAs(ComboBoxItem item) {
 
 		InputDialog d = new InputDialog("Enter Profile Name", "Profile Name");
 		plugin.getTool().showDialog(d, getComponent());
 
 		String name = d.getValue();
-		if (name != null && name.length() > 0) {
-			if (!name.endsWith(FILE_EXTENSION)) {
-				name = name + FILE_EXTENSION;
-			}
-			ResourceFile file = new ResourceFile(parentUserFile, name);
-			if (file.equals(item.file)) {
-				save(item);
-				return;
+		if (StringUtils.isBlank(name)) {
+			return false;
+		}
+
+		if (!name.endsWith(FILE_EXTENSION)) {
+			name = name + FILE_EXTENSION;
+		}
+		ResourceFile file = new ResourceFile(parentUserFile, name);
+		if (file.equals(item.file)) {
+			save(item);
+			return true;
+		}
+
+		if (file.exists()) {
+			int choice = OptionDialog.showOptionDialog(rootPanel, "Overwrite Existing File?",
+				"The file " + file.getAbsolutePath() +
+					" already exists.\nDo you want to overwrite it?",
+				"Yes", OptionDialog.QUESTION_MESSAGE);
+			if (choice != OptionDialog.OPTION_ONE) {
+				return false;
 			}
 
-			if (file.exists()) {
-				if (OptionDialog.showOptionDialog(rootPanel, "Overwrite Existing File?",
-					"The file " + file.getAbsolutePath() +
-						" already exists.\nDo you want to overwrite it?",
-					"Yes", OptionDialog.QUESTION_MESSAGE) != OptionDialog.OPTION_ONE) {
-					return;
-				}
-				file.delete();
-			}
-			saveAsInProgress = true;
-			ComboBoxItem newItem = new ComboBoxItem(file, true);
-			if (itemList.contains(newItem)) {
-				itemList.remove(newItem);
-				comboModel.removeElement(newItem);
-			}
-			int index = Collections.binarySearch(itemList, newItem, comparator);
-			if (index < 0) {
-				index = -index - 1;
-			}
-			itemList.add(index, newItem);
-			writeProfile(newItem.file);
-			newItem.isChanged = false;
-			item.isChanged = false;
-			try {
-				comboModel.insertElementAt(newItem, index);
-				comboBox.setSelectedIndex(index);
-			}
-			finally {
-				saveAsInProgress = false;
-			}
-			notifyContextChanged();
+			file.delete();
 		}
+
+		saveAsInProgress = true;
+		ComboBoxItem newItem = new ComboBoxItem(file, true);
+		if (itemList.contains(newItem)) {
+			itemList.remove(newItem);
+			comboModel.removeElement(newItem);
+		}
+		int index = Collections.binarySearch(itemList, newItem, comparator);
+		if (index < 0) {
+			index = -index - 1;
+		}
+		itemList.add(index, newItem);
+		writeProfile(newItem.file);
+		newItem.isChanged = false;
+		item.isChanged = false;
+		try {
+			comboModel.insertElementAt(newItem, index);
+			comboBox.setSelectedIndex(index);
+		}
+		finally {
+			saveAsInProgress = false;
+		}
+		notifyContextChanged();
+		return true;
 	}
 
 	private void loadProfile() {
@@ -681,7 +703,7 @@ class ParseDialog extends ReusableDialogComponentProvider {
 		}
 		tableModel.removeTableModelListener(tableListener);
 		parsePathTableModel.removeTableModelListener(parsePathTableListener);
-		ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+		ComboBoxItem item = comboBox.getSelectedItem();
 		item.isChanged = false;
 
 		StringBuffer sb = new StringBuffer();
@@ -817,7 +839,7 @@ class ParseDialog extends ReusableDialogComponentProvider {
 	}
 
 	private void delete() {
-		ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+		ComboBoxItem item = comboBox.getSelectedItem();
 		if (item.isUserDefined) {
 			if (OptionDialog.showOptionDialog(getComponent(), "Delete Profile?",
 				"Are you sure you want to delete profile " + item.getName(), "Delete",
@@ -944,8 +966,8 @@ class ParseDialog extends ReusableDialogComponentProvider {
 		}
 
 		String name = file.getName();
-		if (!file.getName().endsWith(FileDataTypeManager.SUFFIX)) {
-			file = new File(file.getParentFile(), name + FileDataTypeManager.SUFFIX);
+		if (!file.getName().endsWith(FileDataTypeArchive.SUFFIX)) {
+			file = new File(file.getParentFile(), name + FileDataTypeArchive.SUFFIX);
 		}
 
 		if (!file.exists()) {
@@ -1086,7 +1108,7 @@ class ParseDialog extends ReusableDialogComponentProvider {
 	}
 
 	ComboBoxItem getCurrentItem() {
-		ComboBoxItem item = (ComboBoxItem) comboBox.getSelectedItem();
+		ComboBoxItem item = comboBox.getSelectedItem();
 
 		return item;
 	}

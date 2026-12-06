@@ -47,7 +47,7 @@ public class GnuDemangler implements Demangler {
 	public boolean canDemangle(Program program) {
 
 		String executableFormat = program.getExecutableFormat();
-		if (isELF(executableFormat) || isMacho(executableFormat)) {
+		if (ElfLoader.isElf(executableFormat) || isMacho(executableFormat)) {
 			return true;
 		}
 
@@ -97,6 +97,9 @@ public class GnuDemangler implements Demangler {
 		else if (mangled.startsWith("__Z")) {
 			mangled = mangled.substring(1);
 		}
+		else if (mangled.startsWith("._Z")) {
+			mangled = mangled.substring(1);
+		}
 
 		boolean isDwarf = false;
 		if (mangled.startsWith(DWARF_REF)) {
@@ -108,7 +111,7 @@ public class GnuDemangler implements Demangler {
 		try {
 
 			GnuDemanglerNativeProcess process = getNativeProcess(options);
-			String demangled = process.demangle(mangled);
+			String demangled = process.demangle(mangled, options.getTimeoutSeconds());
 			if (demangled == null) {
 				throw new DemangledException(false);
 			}
@@ -120,12 +123,13 @@ public class GnuDemangler implements Demangler {
 			DemangledObject demangledObject =
 				parse(originalMangled, process, demangled, options);
 			if (demangledObject == null) {
-				return demangledObject;
+				return null;
 			}
 
 			if (globalPrefix != null) {
+				String prefix = translateGlobalPrefix(globalPrefix);
 				DemangledFunction dfunc = new DemangledFunction(originalMangled, demangled,
-					globalPrefix + demangledObject.getName());
+					prefix + demangledObject.getName());
 				dfunc.setNamespace(demangledObject.getNamespace());
 				demangledObject = dfunc;
 			}
@@ -150,6 +154,17 @@ public class GnuDemangler implements Demangler {
 			}
 			throw new DemangledException(e);
 		}
+	}
+
+	private String translateGlobalPrefix(String globalPrefix) {
+
+		return switch (globalPrefix) {
+			case "_GLOBAL__sub_I_" -> "global_init_constructor_";
+			case "_GLOBAL__sub_D_" -> "global_destructor_";
+			// case "_GLOBAL__N_" // anonymous namespace; only seen inside mangled text 
+			// case "_GLOBAL__sub_G__" // debugging info; not seen in the wild
+			default -> globalPrefix;
+		};
 	}
 
 	private GnuDemanglerOptions getGnuOptions(DemanglerOptions options) {
@@ -211,6 +226,9 @@ public class GnuDemangler implements Demangler {
 			return false;
 		}
 		if (mangled.startsWith("__Z")) {
+			return false;
+		}
+		if (mangled.startsWith("._Z")) {
 			return false;
 		}
 		if (mangled.startsWith("h__")) {
@@ -280,10 +298,6 @@ public class GnuDemangler implements Demangler {
 			   mangled.startsWith("_GLOBAL__I__Z") ||
 			   mangled.startsWith("_GLOBAL__D__Z");
 		//@formatter:on
-	}
-
-	private boolean isELF(String executableFormat) {
-		return executableFormat != null && executableFormat.indexOf(ElfLoader.ELF_NAME) != -1;
 	}
 
 	private boolean isMacho(String executableFormat) {

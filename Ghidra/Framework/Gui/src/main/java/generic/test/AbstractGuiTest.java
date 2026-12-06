@@ -42,7 +42,6 @@ import ghidra.util.exception.AssertException;
 import ghidra.util.task.AbstractSwingUpdateManager;
 import ghidra.util.task.SwingUpdateManager;
 import junit.framework.AssertionFailedError;
-import sun.awt.AppContext;
 import utility.function.ExceptionalCallback;
 
 /**
@@ -68,9 +67,11 @@ public class AbstractGuiTest extends AbstractGenericTest {
 	 * @return all windows
 	 */
 	public static Set<Window> getAllWindows() {
+		if (SystemUtilities.isInHeadlessMode()) {
+			return Set.of();
+		}
 		Set<Window> set = new HashSet<>();
-		Frame sharedOwnerFrame = (Frame) AppContext.getAppContext()
-				.get(new StringBuffer("SwingUtilities.sharedOwnerFrame"));
+		Frame sharedOwnerFrame = JOptionPane.getRootFrame();
 		if (sharedOwnerFrame != null) {
 			set.addAll(getAllWindows(sharedOwnerFrame));
 		}
@@ -120,14 +121,6 @@ public class AbstractGuiTest extends AbstractGenericTest {
 		}
 
 		// let any pending Swing work finish
-		waitForSwing();
-	}
-
-	/**
-	 * @deprecated Use {@link #waitForSwing()} instead
-	 */
-	@Deprecated(forRemoval = true, since = "10.3")
-	public static void waitForPostedSwingRunnables() {
 		waitForSwing();
 	}
 
@@ -582,7 +575,6 @@ public class AbstractGuiTest extends AbstractGenericTest {
 	public static void moveMouse(Component comp, int x, int y) {
 		postEvent(new MouseEvent(comp, MouseEvent.MOUSE_MOVED, System.currentTimeMillis(), 0, x, y,
 			0, false));
-
 	}
 
 	@SuppressWarnings("deprecation")
@@ -1092,28 +1084,7 @@ public class AbstractGuiTest extends AbstractGenericTest {
 	 *                running <code>doRun</code>
 	 */
 	public static void fixupGUI() throws InterruptedException, InvocationTargetException {
-		// Make the test look & feel as it would normally.
-		SwingUtilities.invokeAndWait(() -> {
-			try {
-				UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-			}
-			catch (ClassNotFoundException e1) {
-				// don't care
-			}
-			catch (InstantiationException e2) {
-				// don't care
-			}
-			catch (IllegalAccessException e3) {
-				// don't care
-			}
-			catch (UnsupportedLookAndFeelException e4) {
-				// don't care
-			}
-		});
-		// Fix up the default fonts that Java 1.5.0 changed to Courier, which looked terrible.
-		Font f = new Font("monospaced", Font.PLAIN, 12);
-		UIManager.put("PasswordField.font", f);
-		UIManager.put("TextArea.font", f);
+		// here to prevent compiler errors; should not be needed now that we have theming
 	}
 
 	/**
@@ -1138,12 +1109,19 @@ public class AbstractGuiTest extends AbstractGenericTest {
 		System.gc();
 
 		Runtime runTime = Runtime.getRuntime();
-		System.out.println("----------------------");
-		System.out.printf("Max:   %,10dK\n", runTime.maxMemory() / 1000);
-		System.out.printf("Total: %,10dK\n", runTime.totalMemory() / 1000);
-		System.out.printf("Free:  %,10dK\n", runTime.freeMemory() / 1000);
-		System.out.printf("Used:  %,10dK\n",
-			((runTime.totalMemory() - runTime.freeMemory()) / 1000));
+		long max = runTime.maxMemory() / 1000;
+		long total = runTime.totalMemory() / 1000;
+		long free = runTime.freeMemory() / 1000;
+		long used = (runTime.totalMemory() - runTime.freeMemory()) / 1000;
+
+		String msg = """
+				----------------------
+				Max:   %,10dK
+				Total: %,10dK
+				Free:  %,10dK
+				Used:  %,10dK
+				""".formatted(max, total, free, used);
+		Msg.debug(AbstractGuiTest.class, msg);
 	}
 
 //==================================================================================================
@@ -1210,7 +1188,7 @@ public class AbstractGuiTest extends AbstractGenericTest {
 		long start = System.nanoTime();
 		boolean wasEverBusy = waitForSwing(set, true);
 		long end = System.nanoTime();
-		Msg.out("\twaitForSwing() - " +
+		Msg.debug(AbstractGuiTest.class, "\twaitForSwing() - " +
 			TimeUnit.MILLISECONDS.convert(end - start, TimeUnit.NANOSECONDS));
 		*/
 

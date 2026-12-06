@@ -75,40 +75,35 @@ public interface Namespace {
 	}
 
 	/**
-	 * Returns true if this namespace is external (i.e., associated with a Library)
-	 * @return true if this namespace is external (i.e., associated with a Library)
-	 */
-	public boolean isExternal();
-
-	/**
-	 * Get the name of the symbol for this scope
-	 * @return the name of the symbol for this scope
+	 * {@return the simple namespace name (without parent path)}
+	 * <p>
+	 * See {@link #getName(boolean)} for the namespace-qualified variant.
 	 */
 	public String getName();
 
 	/**
-	 * Returns the fully qualified name
-	 * @param includeNamespacePath true to include the namespace in the returned name
-	 * @return the fully qualified name
+	 * Returns the namespace name, optionally prepended with the full parent namespace path.
+	 * @param includeNamespacePath true to include the namespace path
+	 * (using {@link #DELIMITER} as separator) in the returned name
+	 * @return the simple name if {@code includeNamespacePath} is false, or the full
+	 * namespace-qualified name (e.g., {@code "ClassA::InnerClass"}) if true
 	 */
 	public String getName(boolean includeNamespacePath);
 
 	/**
 	 * Get the namespace path as a list of namespace names.
-	 * @param omitLibrary if true Library name (if applicable) will be 
-	 * omitted from returned list and treated same as global namespace.
 	 * @return namespace path list or empty list for global namespace
 	 */
-	public default List<String> getPathList(boolean omitLibrary) {
+	public default List<String> getPathList() {
 		if (isGlobal()) {
 			return Collections.emptyList();
 		}
-		ArrayDeque<String> list = new ArrayDeque<>();
-		for (Namespace n = this; !n.isGlobal() && !(omitLibrary && n.isLibrary()); n =
-			n.getParentNamespace()) {
-			list.addFirst(n.getName());
+		List<String> list = new ArrayList<>();
+		for (Namespace n = this; !n.isGlobal(); n = n.getParentNamespace()) {
+			list.add(n.getName());
 		}
-		return List.copyOf(list);
+		Collections.reverse(list);
+		return list;
 	}
 
 	/**
@@ -150,14 +145,4 @@ public interface Namespace {
 	public default boolean isGlobal() {
 		return getID() == GLOBAL_NAMESPACE_ID;
 	}
-
-	/**
-	 * Return true if this is a library
-	 * @return  true if this is a library
-	 */
-	public default boolean isLibrary() {
-		Symbol s = getSymbol();
-		return s != null && s.getSymbolType() == SymbolType.LIBRARY;
-	}
-
 }

@@ -107,7 +107,7 @@ public class Lisa_ResolveX86orX64LinuxSyscallsScript extends GhidraScript {
 	@Override
 	protected void run() throws Exception {
 
-		if (!(currentProgram.getExecutableFormat().equals(ElfLoader.ELF_NAME) &&
+		if (!(ElfLoader.isElf(currentProgram) &&
 			currentProgram.getLanguage().getProcessor().toString().equals(X86))) {
 			popup("This script is intended for x86 or x64 Linux files");
 			return;
@@ -297,7 +297,7 @@ public class Lisa_ResolveX86orX64LinuxSyscallsScript extends GhidraScript {
 		initLisa();
 		Set<CFG> cfgs = new HashSet<>();
 		for (Function func : funcsToCalls.keySet()) {
-			CFG cfg = frontend.visitFunction(func, func.getEntryPoint());
+			CFG cfg = frontend.visitFunction(func, func.getEntryPoint(), false);
 			cfgs.add(cfg);
 		}
 		it.unive.lisa.program.Program p = frontend.getProgram();
@@ -390,7 +390,7 @@ public class Lisa_ResolveX86orX64LinuxSyscallsScript extends GhidraScript {
 	}
 
 	private void initLisa() {
-		frontend = new PcodeFrontend();
+		frontend = new PcodeFrontend(state.getTool());
 
 		DefaultConfiguration conf = new DefaultConfiguration();
 		conf.serializeResults = true;

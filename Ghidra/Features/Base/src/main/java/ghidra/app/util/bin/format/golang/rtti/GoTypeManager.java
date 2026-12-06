@@ -53,6 +53,14 @@ public class GoTypeManager {
 		")" +                   // group=1
 		"(.*)"                  // everything else, group=2
 	);
+	
+	private static final Pattern CHAN_TYPENAME_REGEX = Pattern.compile(
+		"(<-)?" +               // maybe <-
+		"chan" +                // 'chan'
+		"(<-)?" +               // maybe <-
+		" " +                   // mandatory ' '
+		"(.+)"                  // everything else, group 3
+	);
 	//@formatter:on
 
 	static class TypeRec {
@@ -86,7 +94,6 @@ public class GoTypeManager {
 		this.voidPtrDT = dtm.getPointer(VoidDataType.dataType);
 	}
 
-
 	/**
 	 * Discovers available Go types
 	 * 
@@ -111,7 +118,14 @@ public class GoTypeManager {
 
 				GoType goType = getTypeUnchecked(typeAddr);
 				if (goType != null) {
-					goType.discoverGoTypes(discoveredTypes);
+					try {
+						goType.discoverGoTypes(discoveredTypes);
+					}
+					catch (IOException e) {
+						Msg.warn(this, "Failed to recurse into Go type %s"
+								.formatted(goType.getStructureContext().getStructureAddress()),
+							e);
+					}
 				}
 				else {
 					Msg.warn(this, "Failed to read Go type at " + typeAddr);
@@ -141,7 +155,7 @@ public class GoTypeManager {
 
 			findUnindexedClosureStructTypes(monitor);
 		}
-		Msg.info(this, "Found %d Go types".formatted(typeOffsetIndex.size()));
+		Msg.info(this, "Found %d total Go types".formatted(typeOffsetIndex.size()));
 	}
 
 	public void markupGoTypes(MarkupSession markupSession, TaskMonitor monitor)
@@ -194,8 +208,7 @@ public class GoTypeManager {
 			long gapStart = t1.end;
 			while (t2.start - gapStart > typeStructMinSize) {
 				GoType goType = readTypeUnchecked(gapStart);
-				if (goType == null ||
-					!(goType instanceof GoStructType && goType.getSymbolName().isAnonType())) {
+				if (goType == null) {
 					gapStart += typeStructAlign;
 					continue;
 				}
@@ -316,7 +329,6 @@ public class GoTypeManager {
 		return result != null ? result.type : null;
 	}
 
-
 	/**
 	 * Finds a Ghidra data type by its go-type name.
 	 * 
@@ -358,6 +370,22 @@ public class GoTypeManager {
 	}
 
 	/**
+	 * Converts the supplied snapshot type definition into a Ghidra data type.
+	 * <p>
+	 * Mainly for testing.
+	 * 
+	 * @param typeName name of the type
+	 * @param typeDef {@link GoTypeDef} api snapshot typedef
+	 * @return new Ghidra DataType
+	 * @throws IOException if error
+	 */
+	public DataType getSnapshotDataType(GoSymbolName typeName, GoTypeDef typeDef)
+			throws IOException {
+		TypeRec rec = convertApiTypeDef(typeName, typeDef);
+		return getDataType(rec);
+	}
+
+	/**
 	 * Finds a Ghidra data type by its go-type name.
 	 * 
 	 * @param <T> Ghidra DataType generic type specifier
@@ -367,8 +395,7 @@ public class GoTypeManager {
 	 * specific {@link DataType} subclass, or {@code NULL} if not found
 	 * @throws IOException if error
 	 */
-	public <T extends DataType> T findDataType(String typeName, Class<T> clazz)
-			throws IOException {
+	public <T extends DataType> T findDataType(String typeName, Class<T> clazz) throws IOException {
 		DataType result = findDataType(typeName);
 		return clazz.isInstance(result) ? clazz.cast(result) : null;
 	}
@@ -440,10 +467,13 @@ public class GoTypeManager {
 			else if (typeName.startsWith("map[")) { // not handled by splitTypeName()
 				result = newTypeRecFromDT(typeName, createSpecializedMapDT(typeName));
 			}
+			else if (CHAN_TYPENAME_REGEX.matcher(typeName) instanceof Matcher m && m.matches()) {
+				result = newTypeRecFromDT(typeName, createSpecializedChanDT(typeName, m.group(3)));
+			}
 			else {
 				GoKind primitiveTypeKind = GoKind.parseTypename(typeName);
 				GoTypeDef typeDef;
-				if ( primitiveTypeKind.isPrimitive() ) {
+				if (primitiveTypeKind.isPrimitive()) {
 					result = makeBasicType(typeSymbolName, primitiveTypeKind);
 				}
 				else if ((typeDef = apiSnapshot.getTypeDef(typeName)) != null) {
@@ -475,6 +505,8 @@ public class GoTypeManager {
 				return convertStructDef(typeName, struct);
 			case GoFuncTypeDef func:
 				return convertFuncDef(typeName, func);
+			case GoInterfaceDef iface:
+				return convertIfaceDef(typeName, iface);
 			default:
 				throw new IOException("Go unhandled type definition: " + typeDef.toString());
 		}
@@ -512,17 +544,36 @@ public class GoTypeManager {
 			returnDT = findDataType(func.Results.get(0).DataType);
 		}
 		else {
-			List<DataType> paramDataTypes = new ArrayList<>();
+			List<DataType> returnDataTypes = new ArrayList<>();
 			for (GoNameTypePair outParam : func.Results) {
-				paramDataTypes.add(findDataType(outParam.DataType));
+				DataType dt = findDataType(outParam.DataType);
+				if (dt == null) {
+					dt = new StructureDataType(cp, ".missing_" + outParam.DataType, 0);
+				}
+				returnDataTypes.add(dt);
 			}
-			returnDT = getFuncMultiReturn(paramDataTypes);
+			returnDT = getFuncMultiReturn(returnDataTypes);
 		}
 
 		funcDef.setArguments(params.toArray(ParameterDefinition[]::new));
 		funcDef.setReturnType(returnDT);
 
 		return result;
+	}
+
+	private TypeRec convertIfaceDef(GoSymbolName typeName, GoInterfaceDef iface)
+			throws IOException {
+		TypeRec baseIface = findTypeRec("interface {}");
+		if (baseIface == null) {
+			throw new IOException("Missing type info for base interface {}");
+		}
+		String name = typeName.asString();
+		if (baseIface.name.equals(name)) {
+			return baseIface;
+		}
+		CategoryPath cp = getCP(typeName);
+		TypeDef td = new TypedefDataType(cp, name, baseIface.recoveredDT);
+		return newTypeRecFromDT(name, td);
 	}
 
 	private TypeRec convertBasicDef(GoSymbolName typeName, GoBasicDef basicDef) throws IOException {
@@ -560,7 +611,17 @@ public class GoTypeManager {
 			throws IOException {
 		String baseTypeName = typeName.asString();
 
-		LengthAlignment lenInfo = getDataTypeLength(structDef);
+		if (GoRttiMapper.isAtomicAlign64Typename(baseTypeName)) {
+			StructureDataType a64 = new StructureDataType(getCP(typeName), baseTypeName, 0, dtm);
+			a64.align(8);
+
+			TypeRec rec = new TypeRec();
+			rec.name = typeName.asString();
+			rec.recoveredDT = a64;
+			return rec;
+		}
+
+		LengthAlignment lenInfo = getDataTypeLength(structDef, baseTypeName);
 		StructureDataType struct =
 			new StructureDataType(getCP(typeName), baseTypeName, lenInfo.len, dtm);
 		struct.align(lenInfo.align);
@@ -581,8 +642,9 @@ public class GoTypeManager {
 			GoNameTypePair field = structDef.Fields.get(i);
 			DataType dtcDT = findDataType(field.DataType);
 			if (dtcDT == null) {
-				throw new IOException("Failed to get type for field [%d %s: %s] in %s"
-						.formatted(i, field.Name, field.DataType, typeName));
+				dtcDT = findDataType(field.DataType);
+				throw new IOException("Failed to get type for field [%d %s: %s] in %s".formatted(i,
+					field.Name, field.DataType, typeName));
 			}
 			packedStruct.add(dtcDT, field.Name, null);
 		}
@@ -751,17 +813,19 @@ public class GoTypeManager {
 			case Bool -> BooleanDataType.dataType;
 			case Float32 -> AbstractFloatDataType.getFloatDataType(32 / 8, null);
 			case Float64 -> AbstractFloatDataType.getFloatDataType(64 / 8, null);
+			case Complex64 -> Complex8DataType.dataType;
+			case Complex128 -> Complex16DataType.dataType;
 			case Int -> AbstractIntegerDataType.getSignedDataType(ptrSize, dtm); // depends on arch
-			case Int8 -> AbstractIntegerDataType.getSignedDataType(8 / 8, null);
-			case Int16 -> AbstractIntegerDataType.getSignedDataType(16 / 8, null);
-			case Int32 -> AbstractIntegerDataType.getSignedDataType(32 / 8, null);
-			case Int64 -> AbstractIntegerDataType.getSignedDataType(64 / 8, null);
+			case Int8 -> Int8TDataType.dataType;
+			case Int16 -> Int16TDataType.dataType;
+			case Int32 -> Int32TDataType.dataType;
+			case Int64 -> Int64TDataType.dataType;
 			case Uint -> AbstractIntegerDataType.getUnsignedDataType(ptrSize, dtm); // depends on arch
-			case Uint8 -> AbstractIntegerDataType.getUnsignedDataType(8 / 8, null);
-			case Uint16 -> AbstractIntegerDataType.getUnsignedDataType(16 / 8, null);
-			case Uint32 -> AbstractIntegerDataType.getUnsignedDataType(32 / 8, null);
-			case Uint64 -> AbstractIntegerDataType.getUnsignedDataType(64 / 8, null);
-			case Uintptr -> AbstractIntegerDataType.getUnsignedDataType(ptrSize, dtm);  // depends on arch
+			case Uint8 -> UInt8TDataType.dataType;
+			case Uint16 -> UInt16TDataType.dataType;
+			case Uint32 -> UInt32TDataType.dataType;
+			case Uint64 -> UInt64TDataType.dataType;
+			case Uintptr -> UnsignedPointerSizedIntegerDataType.dataType.clone(dtm);
 			case String -> buildStringStruct();
 			case Pointer, UnsafePointer -> getVoidPtrDT();  // depends on arch
 			default -> null;
@@ -812,8 +876,8 @@ public class GoTypeManager {
 			return clazz.cast(dt);
 		}
 		else if (dt != null) {
-			Msg.warn(this, "Failed to get Ghidra data type from Go type: %s[%x]".formatted(
-				rec.name, rec.type.getStructureContext().getStructureStart()));
+			Msg.warn(this, "Failed to get Ghidra data type from Go type: %s[%x]".formatted(rec.name,
+				rec.type.getStructureContext().getStructureStart()));
 		}
 		return null;
 	}
@@ -827,7 +891,6 @@ public class GoTypeManager {
 		}
 		return rec.recoveredDT;
 	}
-
 
 	public CategoryPath getCP() {
 		return GOLANG_RECOVERED_TYPES_CATEGORYPATH;
@@ -879,6 +942,21 @@ public class GoTypeManager {
 		return voidPtrDT;
 	}
 
+	public DataType createSpecializedChanDT(String fullChanTypeName, String elementTypeName) {
+		try {
+			Structure hchanStruct = findDataType("runtime.hchan", Structure.class);
+			if (hchanStruct != null) {
+				GoSymbolName typeSymbolName = GoSymbolName.parseTypeName(elementTypeName);
+				return new TypedefDataType(getCP(typeSymbolName), fullChanTypeName,
+					dtm.getPointer(hchanStruct), dtm);
+			}
+		}
+		catch (IOException e) {
+			// fall thru
+		}
+		return voidPtrDT;
+	}
+
 	/**
 	 * {@return data type that represents a generic Go slice}
 	 * @throws IOException 
@@ -917,8 +995,7 @@ public class GoTypeManager {
 		int arrayPtrComponentIndex = 0; /* HACK, field ordinal of void* data field in slice type */
 		DataTypeComponent arrayDTC = genericSliceDT.getComponent(arrayPtrComponentIndex);
 		sliceDT.replace(arrayPtrComponentIndex, dtm.getPointer(element), -1,
-			arrayDTC.getFieldName(),
-			arrayDTC.getComment());
+			arrayDTC.getFieldName(), arrayDTC.getComment());
 
 		return sliceDT;
 	}
@@ -959,8 +1036,9 @@ public class GoTypeManager {
 
 			FunctionDefinitionDataType funcDef =
 				new FunctionDefinitionDataType(getCP(), ".closureF", dtm);
-			ParameterDefinition[] params = new ParameterDefinition[] { new ParameterDefinitionImpl(
-				GOLANG_CLOSURE_CONTEXT_NAME, dtm.getPointer(closureDT), null) };
+			ParameterDefinition[] params =
+				new ParameterDefinition[] { new ParameterDefinitionImpl(GOLANG_CLOSURE_CONTEXT_NAME,
+					dtm.getPointer(closureDT), null) };
 			funcDef.setArguments(params);
 
 			closureDT.add(dtm.getPointer(funcDef), "F", null);
@@ -975,13 +1053,13 @@ public class GoTypeManager {
 
 	public Structure getDefaultMethodWrapperClosureType() {
 		if (defaultMethodWrapperType == null) {
-			StructureDataType closureDT = new StructureDataType(getCP(),
-				".methodwrapper", 0, dtm);
+			StructureDataType closureDT = new StructureDataType(getCP(), ".methodwrapper", 0, dtm);
 
 			FunctionDefinitionDataType funcDef =
 				new FunctionDefinitionDataType(getCP(), ".methodwrapperF", dtm);
-			ParameterDefinition[] params = new ParameterDefinition[] { new ParameterDefinitionImpl(
-				GOLANG_CLOSURE_CONTEXT_NAME, dtm.getPointer(closureDT), null) };
+			ParameterDefinition[] params =
+				new ParameterDefinition[] { new ParameterDefinitionImpl(GOLANG_CLOSURE_CONTEXT_NAME,
+					dtm.getPointer(closureDT), null) };
 			funcDef.setArguments(params);
 
 			closureDT.add(dtm.getPointer(funcDef), "F", null);
@@ -1076,7 +1154,7 @@ public class GoTypeManager {
 			}
 			throw new IOException("Unknown type prefix: " + name);
 		}
-		else if (name.startsWith("map[") || name.startsWith("chan ")) {
+		else if (name.startsWith("map[") || CHAN_TYPENAME_REGEX.matcher(name).matches()) {
 			return new LengthAlignment(ptrSize, align(ptrSize));
 		}
 		else {
@@ -1087,7 +1165,7 @@ public class GoTypeManager {
 			GoTypeDef typeDef = apiSnapshot.getTypeDef(name);
 			if (typeDef != null) {
 				return switch (typeDef) {
-					case GoStructDef x -> getDataTypeLength(x);
+					case GoStructDef x -> getDataTypeLength(x, name);
 					case GoBasicDef x -> getDataTypeLength(x);
 					case GoAliasDef x -> getDataTypeLength(x);
 					case GoFuncTypeDef x -> getDataTypeLength(x);
@@ -1112,7 +1190,7 @@ public class GoTypeManager {
 		return new LengthAlignment(ptrSize * 2, align(ptrSize));
 	}
 
-	private LengthAlignment getDataTypeLength(GoStructDef structDef)
+	private LengthAlignment getDataTypeLength(GoStructDef structDef, String structName)
 			throws IOException {
 		int len = 0;
 		int align = 1;
@@ -1121,6 +1199,9 @@ public class GoTypeManager {
 			len = (int) NumericUtilities.getUnsignedAlignedValue(len, fieldInfo.align);
 			len += fieldInfo.len;
 			align = Math.max(align, fieldInfo.align);
+		}
+		if (structDef.Fields.isEmpty() && GoRttiMapper.isAtomicAlign64Typename(structName)) {
+			align = 8; // hard-coded logic found in go's cmd/compile
 		}
 
 		len = (int) NumericUtilities.getUnsignedAlignedValue(len, align);

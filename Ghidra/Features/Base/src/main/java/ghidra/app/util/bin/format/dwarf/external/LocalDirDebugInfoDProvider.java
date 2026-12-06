@@ -154,40 +154,48 @@ public class LocalDirDebugInfoDProvider implements DebugFileStorage {
 	@Override
 	public File getFile(ExternalDebugInfo debugInfo, TaskMonitor monitor)
 			throws IOException, CancelledException {
-		if (!isValid() || !debugInfo.hasBuildId()) {
+		if (!isValid() || !(debugInfo instanceof BuildIdDebugInfo buildIdInfo)) {
 			return null;
 		}
 		performInitMaintIfNeeded();
 
-		File f = getCachePath(debugInfo);
-		return f.isFile() ? f : null;
+		File f = getCachePath(buildIdInfo);
+		if (f.isFile()) {
+			f.setLastModified(System.currentTimeMillis());
+			return f;
+		}
+		return null;
 	}
 
-	private File getBuildidDir(String buildId) {
-		return new File(rootDir, buildId);
+	private File getBuildidDir(String buildId) throws IOException {
+		File dir = new File(rootDir, buildId);
+		if (!rootDir.equals(dir.getParentFile())) {
+			throw new IOException("Bad buildid value: " + buildId);
+		}
+		return dir;
 	}
 
-	private File getCachePath(ExternalDebugInfo id) {
+	private File getCachePath(BuildIdDebugInfo id) throws IOException {
 		String suffix = "";
 		if (id.getObjectType() == ObjectType.SOURCE) {
 			suffix = "-" + escapePath(Objects.requireNonNullElse(id.getExtra(), ""));
 		}
 
-		return new File(getBuildidDir(id.getBuildId()),
+		return new File(getBuildidDir(id.getBuildIdHexString()),
 			id.getObjectType().getPathString() + suffix);
 	}
 
 	@Override
-	public File putStream(ExternalDebugInfo id, StreamInfo stream, TaskMonitor monitor)
+	public File putStream(ExternalDebugInfo debugInfo, StreamInfo stream, TaskMonitor monitor)
 			throws IOException, CancelledException {
 		assertValid();
-		if (!id.hasBuildId()) {
-			throw new IOException("Can't store debug file without BuildId value: " + id);
+		if (!(debugInfo instanceof BuildIdDebugInfo buildId)) {
+			throw new IOException("Can't store debug file without BuildId value");
 		}
 		performInitMaintIfNeeded();
 
-		File f = getCachePath(id);
-		File tmpF = new File(f.getParent(), ".tmp_" + f.getName());
+		File f = getCachePath(buildId);
+		File tmpF = new File(f.getParentFile(), ".tmp_" + f.getName());
 		FileUtilities.checkedMkdirs(f.getParentFile());
 		try (stream; FileOutputStream fos = new FileOutputStream(tmpF)) {
 			FSUtilities.streamCopy(stream.is(), fos, monitor);

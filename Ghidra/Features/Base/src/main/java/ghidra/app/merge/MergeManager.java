@@ -38,17 +38,20 @@ import help.HelpService;
 /** 
  * Top level object that manages each step of the merge/resolve conflicts
  * process.
+ * @param <T> domain object implementation class
+ * @param <C> domain object change set implementation class
  */
-public abstract class MergeManager implements DomainObjectMergeManager {
+public abstract class MergeManager<T extends DomainObject, C extends DomainObjectChangeSet>
+		implements DomainObjectMergeManager {
 
 	protected MergeResolver[] mergeResolvers;
 
-	protected DomainObject resultDomainObject; // where changes will be merged to
-	protected DomainObject myDomainObject; // source of changes to be applied
-	protected DomainObject originalDomainObject; // original version that was checked out
-	protected DomainObject latestDomainObject; // latest version of the program
-	protected DomainObjectChangeSet latestChangeSet;
-	protected DomainObjectChangeSet myChangeSet;
+	protected T resultDomainObject; // where changes will be merged to
+	protected T myDomainObject; // source of changes to be applied
+	protected T originalDomainObject; // original version that was checked out
+	protected T latestDomainObject; // latest version of the program
+	protected C latestChangeSet;
+	protected C myChangeSet;
 
 	protected MergeManagerPlugin mergePlugin;
 //	protected ListingMergePanelPlugin listingPlugin;
@@ -69,9 +72,9 @@ public abstract class MergeManager implements DomainObjectMergeManager {
 
 //	protected boolean isShowingListingMergePanel = false;
 
-	public MergeManager(DomainObject resultDomainObject, DomainObject myDomainObject,
-			DomainObject originalDomainObject, DomainObject latestDomainObject,
-			DomainObjectChangeSet latestChangeSet, DomainObjectChangeSet myChangeSet) {
+	public MergeManager(T resultDomainObject, T myDomainObject,
+			T originalDomainObject, T latestDomainObject,
+			C latestChangeSet, C myChangeSet) {
 		this.resultDomainObject = resultDomainObject;
 		this.myDomainObject = myDomainObject;
 		this.originalDomainObject = originalDomainObject;
@@ -95,7 +98,7 @@ public abstract class MergeManager implements DomainObjectMergeManager {
 	 * @return the indicated program version or null if a valid version isn't specified.
 	 * @see MergeConstants
 	 */
-	public DomainObject getDomainObject(int version) {
+	public T getDomainObject(int version) {
 		switch (version) {
 			case MergeConstants.LATEST:
 				return latestDomainObject;
@@ -111,14 +114,9 @@ public abstract class MergeManager implements DomainObjectMergeManager {
 	}
 
 	/*
-	 *  (non-Javadoc)
-	 * @see ghidra.framework.data.DomainObjectMergeManager#merge()
-	 * 
 	 * Begin the merge process by displaying a modal tool.
 	 * The dialog's component is updated for each part of the 
 	 * merge process that requires user input.
-	 * 
-	 *
 	 */
 	@Override
 	public boolean merge(TaskMonitor taskMonitor) throws CancelledException {
@@ -184,19 +182,16 @@ public abstract class MergeManager implements DomainObjectMergeManager {
 				}
 			});
 		}
-		catch (InterruptedException e) {
-		}
-		catch (InvocationTargetException e) {
-			e.printStackTrace();
+		catch (InterruptedException | InvocationTargetException e) {
+			Msg.error(this, "Unexpected exception", e);
 		}
 		catch (Exception e) {
-			e.printStackTrace();
 			throw new CancelledException();
 		}
 		finally {
 			mergeCompleted = true;
-			if (mergeMonitor instanceof TaskDialog) {
-				((TaskDialog) taskMonitor).setCancelEnabled(true);
+			if (mergeMonitor instanceof TaskDialog dialog) {
+				dialog.setCancelEnabled(true);
 			}
 		}
 
@@ -208,7 +203,7 @@ public abstract class MergeManager implements DomainObjectMergeManager {
 	}
 
 	protected abstract MergeManagerPlugin createMergeManagerPlugin(ModalPluginTool mergePluginTool,
-			MergeManager multiUserMergeManager, DomainObject modifiableDomainObject);
+			MergeManager<T, C> multiUserMergeManager, T modifiableDomainObject);
 
 	protected abstract void initializeMerge();
 
@@ -219,9 +214,7 @@ public abstract class MergeManager implements DomainObjectMergeManager {
 		return new Dimension(screenDim.width - 200, screenDim.height - 200);
 	}
 
-	/**
-	 * Convenience method for Junit tests.
-	 */
+	// Convenience method for Junit tests.
 	public boolean merge() throws CancelledException {
 		return merge(TaskMonitor.DUMMY);
 	}
@@ -374,8 +367,8 @@ public abstract class MergeManager implements DomainObjectMergeManager {
 	}
 
 	/**
-	 * Return whether the merge process has completed. (Needed for Junit testing
-	 * only.)
+	 * {@return whether the merge process has completed. (Needed for Junit testing
+	 * only.)}
 	 */
 	public boolean processingCompleted() {
 		return mergeCompleted;
@@ -417,7 +410,7 @@ public abstract class MergeManager implements DomainObjectMergeManager {
 
 		mergeMonitor.setProgress(currentIndex + 1);
 
-		SwingUtilities.invokeLater(() -> {
+		Swing.runLater(() -> {
 			if (currentIndex < mergeResolvers.length && !isCancelled) {
 				mergePlugin.updateMergeDescription(mergeResolvers[currentIndex].getDescription());
 			}
@@ -496,36 +489,6 @@ public abstract class MergeManager implements DomainObjectMergeManager {
 			});
 		}
 	}
-
-//	/**
-//	 * Returns the dimensions of the current merge tool.
-//	 */
-//	public Dimension getToolSize() {
-//		if (mergeTool == null) {
-//			return null;
-//		}
-//		return mergeTool.getSize();
-//	}
-
-//	/**
-//	 * Sets the dimensions of the current merge tool.
-//	 * @param dim the new dimensions
-//	 */
-//	public void setToolSize(Dimension dim) {
-//		setToolSize(dim.width, dim.height);
-//	}
-
-//	/**
-//	 * Sets the dimensions of the current merge tool.
-//	 * @param width the new width of the merge tool.
-//	 * @param height the new height of the merge tool.
-//	 */
-//	public void setToolSize(int width, int height) {
-//		if (mergeTool == null) {
-//			return;
-//		}
-//		mergeTool.setSize(width, height);
-//	}
 
 	/**
 	 * Gets the resolve information object for the indicated standardized name.

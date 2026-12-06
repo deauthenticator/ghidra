@@ -34,6 +34,7 @@ import ghidra.app.util.bin.format.golang.structmapping.*;
 import ghidra.app.util.importer.MessageLog;
 import ghidra.program.model.address.*;
 import ghidra.program.model.data.*;
+import ghidra.program.model.lang.Endian;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.MemoryBlock;
@@ -76,13 +77,12 @@ import ghidra.util.task.UnknownProgressWrappingTaskMonitor;
  * </ul>
  */
 public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContext {
-	public static final GoVerRange SUPPORTED_VERSIONS = GoVerRange.parse("1.15-1.25");
+	public static final GoVerRange SUPPORTED_VERSIONS = GoVerRange.parse("1.15-1.26");
+	public static final String FALLBACK_GOVER_OPTION = "Go version fallback";
 
 	private static final List<String> SYMBOL_SEARCH_PREFIXES = List.of("", "_" /* macho symbols */);
 	private static final List<String> SECTION_PREFIXES =
 		List.of("." /* ELF */, "__" /* macho sections */);
-
-	private static final String FAILED_FLAG = "FAILED TO FIND GOLANG BINARY";
 
 	/**
 	 * Returns a shared {@link GoRttiMapper} for the specified program, or null if the binary
@@ -102,35 +102,24 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 	 * 
 	 */
 	public static GoRttiMapper getSharedGoBinary(Program program, TaskMonitor monitor) {
-		if (TransientProgramProperties.hasProperty(program, FAILED_FLAG)) {
-			// don't try to do any work if we've failed earlier
-			return null;
-		}
 		GoRttiMapper goBinary = TransientProgramProperties.getProperty(program, GoRttiMapper.class,
 			TransientProgramProperties.SCOPE.ANALYSIS_SESSION, GoRttiMapper.class, () -> {
 				// cached instance not found, create new instance
 				Msg.info(GoRttiMapper.class, "Reading Go binary info: " + program.getName());
 				try {
-					GoRttiMapper supplier_result = getGoBinary(program, monitor);
-					if (supplier_result != null) {
-						supplier_result.init(monitor);
-						return supplier_result;
-					}
-				}
-				catch (BootstrapInfoException mbie) {
-					Msg.warn(GoRttiMapper.class, mbie.getMessage());
-					logAnalyzerMsg(program, mbie.getMessage());
+					return getGoBinary(program, monitor);
 				}
 				catch (IOException e) {
-					// this is a more serious error, and the stack trace should be written
-					// to the application log
-					Msg.error(GoRttiMapper.class, "Failed to read Go info", e);
+					if (e instanceof BootstrapInfoException mbie) {
+						Msg.warn(GoRttiMapper.class, mbie.getMessage());
+					}
+					else {
+						// this is a more serious error, and the stack trace should be written
+						// to the application log
+						Msg.error(GoRttiMapper.class, "Failed to read Go info", e);
+					}
 					logAnalyzerMsg(program, e.getMessage());
 				}
-
-				// this sets the failed flag
-				TransientProgramProperties.getProperty(program, FAILED_FLAG,
-					TransientProgramProperties.SCOPE.PROGRAM, Boolean.class, () -> true);
 
 				return null;
 			});
@@ -161,34 +150,75 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 	public static GoRttiMapper getGoBinary(Program program, TaskMonitor monitor)
 			throws BootstrapInfoException, IOException {
 		GoBuildInfo buildInfo = GoBuildInfo.fromProgram(program);
-		if (buildInfo == null) {
-			// probably not a Go binary
+		if (buildInfo != null && !buildInfo.getGoVer().isInvalid()) {
+			return tryInitGoBinary(program, buildInfo.getGoVer(), buildInfo, null, monitor);
+		}
+
+		FallbackInfo fbbi = getFallbackBuildInfo(program, monitor);
+		if (fbbi == null || fbbi.range.isEmpty()) {
 			return null;
 		}
 
-		GoVer goVer = buildInfo.getGoVer();
-		if (goVer.isInvalid()) {
-			throw new BootstrapInfoException(
-				"Invalid Go version string [%s]".formatted(buildInfo.getVersion()));
-		}
-		if (!SUPPORTED_VERSIONS.contains(goVer) ) {
-			Msg.error(GoRttiMapper.class, "Untested Go version [%s]".formatted(goVer));
+		if (buildInfo == null) {
+			buildInfo = GoBuildInfo.DUMMY;
 		}
 
-		GoApiSnapshot apiSnapshot;
-		try {
-			apiSnapshot = GoApiSnapshot.get(goVer, buildInfo.getGOARCH(program),
-				buildInfo.getGOOS(program), monitor);
-			if (!apiSnapshot.getVer().isInvalid()) {
+		Msg.info(GoRttiMapper.class,
+			"Probing Go binary with missing version info using versions: %s".formatted(fbbi.range));
+		for (GoVer tryVer : fbbi.range.asList()) {
+			Msg.info(GoRttiMapper.class,
+				"Trying Go metadata layout from version: %s".formatted(tryVer));
+
+			GoBuildInfo tryBuildInfo = buildInfo.cloneWithInfo(program.getDefaultPointerSize(),
+				program.getMemory().isBigEndian() ? Endian.BIG : Endian.LITTLE, tryVer.toString());
+
+			// suppress BootstrapInfoExceptions and try next ver, abort if IOException 
+			try {
+				GoRttiMapper result =
+					tryInitGoBinary(program, tryVer, tryBuildInfo, fbbi.pcHeaderAddr, monitor);
+				return result;
+			}
+			catch (BootstrapInfoException e) {
+				String eMsg = e.getMessage();
+				if (e.getCause() instanceof Throwable cause && cause.getMessage() != null) {
+					eMsg += ", " + cause.getMessage();
+				}
 				Msg.info(GoRttiMapper.class,
-					"Using Go API snapshot for version %s".formatted(apiSnapshot.getVer()));
+					"Failed to match layout with version: %s (%s)".formatted(tryVer, eMsg));
+				// try next version in loop
 			}
 		}
-		catch (CancelledException e) {
-			throw new IOException("Error fetching Go API snapshot file: cancelled");
-		}
+		Msg.error(GoRttiMapper.class,
+			"Failed to find a Go metadata layout that successfully matches data");
 
-		return new GoRttiMapper(program, buildInfo, buildInfo.getPointerSize(), goVer, apiSnapshot);
+		return null;
+	}
+
+	private static GoRttiMapper tryInitGoBinary(Program program, GoVer goVer, GoBuildInfo buildInfo,
+			Address pcHeaderAddr, TaskMonitor monitor) throws BootstrapInfoException, IOException {
+
+		try {
+			GoApiSnapshot apiSnapshot = GoApiSnapshot.get(goVer, buildInfo.getGOARCH(program),
+				buildInfo.getGOOS(program), monitor);
+
+			GoRttiMapper result = new GoRttiMapper(program, buildInfo, buildInfo.getPointerSize(),
+				goVer, apiSnapshot, pcHeaderAddr);
+
+			// convert IOExceptions during init() to milder Bootstrap exceptions
+			try {
+				result.init(monitor);
+			}
+			catch (IOException e) {
+				throw new BootstrapInfoException("Failed to read Go metadata", e);
+			}
+			if (!SUPPORTED_VERSIONS.contains(goVer)) {
+				Msg.error(GoRttiMapper.class, "Untested Go version [%s]".formatted(goVer));
+			}
+			return result;
+		}
+		catch (CancelledException e) {
+			throw new BootstrapInfoException("Cancelled");
+		}
 	}
 
 	/**
@@ -240,8 +270,8 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 		return null;
 	}
 
-	public static MemoryBlock getFirstGoSection(Program program, String... blockNames) {
-		for (String blockToSearch : blockNames) {
+	public static MemoryBlock getFirstGoSection(Program program, String... sectionNames) {
+		for (String blockToSearch : sectionNames) {
 			MemoryBlock memBlock = getGoSection(program, blockToSearch);
 			if (memBlock != null) {
 				return memBlock;
@@ -287,6 +317,81 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 		return zerobaseSym != null ? zerobaseSym.getAddress() : null;
 	}
 
+	/**
+	 * {@return true if the DataType is the atomic.align64 empty struct}
+	 * @param dt DataType
+	 */
+	public static boolean isAtomicAlign64(DataType dt) {
+		return isAtomicAlign64Typename(dt.getName());
+	}
+
+	/**
+	 * {@return true if the type name is the atomic.align64 empty struct}
+	 * @param typename name of Go type
+	 */
+	public static boolean isAtomicAlign64Typename(String typename) {
+		// same as cmd/compile, an atomic.align64 field forces 8-byte alignment on all archs
+		switch (typename) {
+			case "sync/atomic.align64":
+			case "runtime/internal/atomic.align64": // 1.19-1.22
+			case "internal/runtime/atomic.align64": // 1.23+
+				return true;
+
+			case null:
+			default:
+				return false;
+		}
+	}
+
+	public static void setFallbackVersion(Program program, String fallbackGoVerStr) {
+		program.getOptions(Program.PROGRAM_INFO).setString(FALLBACK_GOVER_OPTION, fallbackGoVerStr);
+	}
+
+	private record FallbackInfo(GoVerRange range, Address pcHeaderAddr) {}
+
+	private static FallbackInfo getFallbackBuildInfo(Program program, TaskMonitor monitor) {
+		// If user manually specified a version in analysis options, use that, otherwise
+		// look for a GoPcHeader struct and pull out an approximate version number from its magic
+		// signature value.
+
+		GoVerRange fallbackGoVerRange = GoVerRange.EMPTY;
+
+		String fallbackGoVerStr =
+			program.getOptions(Program.PROGRAM_INFO).getString(FALLBACK_GOVER_OPTION, "");
+		if (!fallbackGoVerStr.isEmpty()) {
+			fallbackGoVerRange = GoVerRange.parse(fallbackGoVerStr);
+		}
+
+		Address pcHeaderAddress = null;
+		if (fallbackGoVerRange.isEmpty()) {
+			// search
+			pcHeaderAddress = GoPcHeader.getPcHeaderAddress(program);
+			if (pcHeaderAddress == null) {
+				monitor.initialize(0, "Searching for Go pclntab structure");
+				try {
+					pcHeaderAddress = GoPcHeader.findPcHeaderAddress(program,
+						GoRttiMapper.getPclntabSearchRange(program), monitor);
+					if (pcHeaderAddress != null) {
+						fallbackGoVerRange =
+							GoPcHeader.getPcHeaderVersionRange(program, pcHeaderAddress);
+						Msg.warn(GoRttiMapper.class,
+							"Using approximate Go version number from Pclntab magic: %s, found at 0x%s"
+									.formatted(fallbackGoVerRange, pcHeaderAddress));
+					}
+				}
+				catch (IOException e) {
+					// fail, fall thru
+				}
+			}
+		}
+
+		if (fallbackGoVerRange.isEmpty()) {
+			return null;
+		}
+
+		return new FallbackInfo(fallbackGoVerRange, pcHeaderAddress);
+	}
+
 	private static final CategoryPath GOLANG_CP = GoConstants.GOLANG_CATEGORYPATH;
 	private static final CategoryPath VARLEN_STRUCTS_CP = GoConstants.GOLANG_CATEGORYPATH;
 
@@ -309,6 +414,7 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 	private final int ptrSize;
 	private final GoRegisterInfo regInfo;
 	private final String defaultCCName;
+	private final Address defaultPcHeaderAddr;
 	private final List<GoModuledata> modules = new ArrayList<>();
 	private Map<Address, GoFuncData> funcdataByAddr = new HashMap<>();
 	private Map<String, GoFuncData> funcdataByName = new HashMap<>();
@@ -325,13 +431,15 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 	 * @param ptrSize size of pointers
 	 * @param goVer version of Go
 	 * @param apiSnapshot json func signatures and data types 
+	 * @param defaultPcHeaderAddr optional address of already found pclntab struct
 	 * @throws IOException if error linking a structure mapped structure to its matching
 	 * ghidra structure, which is a programming error or invalid bootstrap info
 	 * @throws BootstrapInfoException if there is no bootstrap info for this specific
 	 * type and version of Go binary
 	 */
 	public GoRttiMapper(Program program, GoBuildInfo buildInfo, int ptrSize, GoVer goVer,
-			GoApiSnapshot apiSnapshot) throws IOException, BootstrapInfoException {
+			GoApiSnapshot apiSnapshot, Address defaultPcHeaderAddr)
+			throws IOException, BootstrapInfoException {
 		super(program, null);
 
 		this.regInfo = GoRegisterInfoManager.getInstance()
@@ -344,6 +452,7 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 			hasCallingConvention(GOLANG_ABI_INTERNAL_CALLINGCONVENTION_NAME)
 					? GOLANG_ABI_INTERNAL_CALLINGCONVENTION_NAME
 					: null;
+		this.defaultPcHeaderAddr = defaultPcHeaderAddr;
 
 		reader = super.createProgramReader();
 
@@ -492,7 +601,7 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 
 	private void addMethodInfo(MethodInfo bm) {
 		List<MethodInfo> methods =
-			methodsByAddr.computeIfAbsent(bm.getAddress(), unused -> new ArrayList<>());
+			methodsByAddr.computeIfAbsent(bm.getAddress(), _ -> new ArrayList<>());
 		methods.add(bm);
 	}
 
@@ -526,7 +635,7 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 	 * {@return new {@link GoParamStorageAllocator} param storage allocator instance}
 	 */
 	public GoParamStorageAllocator newStorageAllocator() {
-		GoParamStorageAllocator storageAllocator = new GoParamStorageAllocator(program, goVer);
+		GoParamStorageAllocator storageAllocator = new GoParamStorageAllocator(regInfo, program);
 		return storageAllocator;
 	}
 
@@ -713,7 +822,12 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 			GoFuncDef snapshotFuncdef =
 				apiSnapshot.getFuncdef(symbolName.getStrippedSymbolString());
 			if (snapshotFuncdef != null) {
-				return createFuncDefFromApiSnapshot(symbolName, recvType, snapshotFuncdef);
+				try {
+					return createFuncDefFromApiSnapshot(symbolName, recvType, snapshotFuncdef);
+				}
+				catch (IOException e) {
+					// fail, fall thru to catch-all at bottom
+				}
 			}
 		}
 
@@ -1119,12 +1233,16 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 
 	private GoModuledata findFirstModuledata(TaskMonitor monitor) throws IOException {
 		GoModuledata result = GoModuledata.getFirstModuledata(this);
-		Address pcHeaderAddress =
-			result != null ? result.getPcHeaderAddress() : GoPcHeader.getPcHeaderAddress(program);
+		Address pcHeaderAddress = defaultPcHeaderAddr;
 		if (pcHeaderAddress == null) {
-			monitor.initialize(0, "Searching for Go pclntab");
-			pcHeaderAddress =
-				GoPcHeader.findPcHeaderAddress(this, getPclntabSearchRange(), monitor);
+			pcHeaderAddress = result != null
+					? result.getPcHeaderAddress()
+					: GoPcHeader.getPcHeaderAddress(program);
+			if (pcHeaderAddress == null) {
+				monitor.initialize(0, "Searching for Go pclntab");
+				pcHeaderAddress = GoPcHeader.findPcHeaderAddress(program,
+					getPclntabSearchRange(program), monitor);
+			}
 		}
 		if (result == null && pcHeaderAddress != null) {
 			// find the moduledata struct by searching for a pointer to the pclntab/pcHeader,
@@ -1142,16 +1260,14 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 		return result;
 	}
 
-	private AddressRange getPclntabSearchRange() {
+	public static AddressRange getPclntabSearchRange(Program program) {
 		MemoryBlock memBlock = getFirstGoSection(program, "noptrdata", "rdata");
-		return memBlock != null ? new AddressRangeImpl(memBlock.getStart(), memBlock.getEnd())
-				: null;
+		return memBlock != null ? memBlock.getAddressRange() : null;
 	}
 
 	private AddressRange getModuledataSearchRange() {
 		MemoryBlock memBlock = getFirstGoSection(program, "noptrdata", "data");
-		return memBlock != null ? new AddressRangeImpl(memBlock.getStart(), memBlock.getEnd())
-				: null;
+		return memBlock != null ? memBlock.getAddressRange() : null;
 	}
 
 	/**
@@ -1200,5 +1316,9 @@ public class GoRttiMapper extends DataTypeMapper implements DataTypeMapperContex
 
 	public MemoryBlock getGoSection(String sectionName) {
 		return getGoSection(program, sectionName);
+	}
+
+	public MemoryBlock getFirstGoSection(String... sectionNames) {
+		return getFirstGoSection(program, sectionNames);
 	}
 }

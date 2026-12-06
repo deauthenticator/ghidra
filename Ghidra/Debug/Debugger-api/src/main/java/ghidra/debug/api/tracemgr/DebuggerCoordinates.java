@@ -18,15 +18,13 @@ package ghidra.debug.api.tracemgr;
 import java.io.IOException;
 import java.util.*;
 
-import org.jdom.Element;
+import org.jdom2.Element;
 
 import ghidra.app.services.DebuggerTraceManagerService;
 import ghidra.debug.api.target.Target;
-import ghidra.framework.data.DefaultProjectData;
 import ghidra.framework.model.*;
 import ghidra.framework.options.SaveState;
 import ghidra.framework.plugintool.PluginTool;
-import ghidra.framework.store.LockException;
 import ghidra.program.model.address.AddressSpace;
 import ghidra.program.model.lang.Language;
 import ghidra.trace.database.DBTraceContentHandler;
@@ -41,9 +39,8 @@ import ghidra.trace.model.target.path.KeyPath;
 import ghidra.trace.model.thread.TraceThread;
 import ghidra.trace.model.time.TraceSnapshot;
 import ghidra.trace.model.time.schedule.TraceSchedule;
-import ghidra.trace.model.time.schedule.TraceSchedule.TimeRadix;
 import ghidra.util.Msg;
-import ghidra.util.NotOwnerException;
+import ghidra.util.Radix;
 
 public class DebuggerCoordinates {
 
@@ -68,8 +65,7 @@ public class DebuggerCoordinates {
 	private static final String KEY_FRAME = "Frame";
 	private static final String KEY_OBJ_PATH = "ObjectPath";
 
-	public static boolean equalsIgnoreTargetAndView(DebuggerCoordinates a,
-			DebuggerCoordinates b) {
+	public static boolean equalsIgnoreTargetAndView(DebuggerCoordinates a, DebuggerCoordinates b) {
 		if (!Objects.equals(a.trace, b.trace)) {
 			return false;
 		}
@@ -124,8 +120,8 @@ public class DebuggerCoordinates {
 	@Override
 	public String toString() {
 		return String.format(
-			"Coords(trace=%s,target=%s,thread=%s,view=%s,time=%s,frame=%d,path=%s)",
-			trace, target, thread, view, time, frame, path);
+			"Coords(trace=%s,target=%s,thread=%s,view=%s,time=%s,frame=%d,path=%s)", trace, target,
+			thread, view, time, frame, path);
 	}
 
 	@Override
@@ -172,6 +168,10 @@ public class DebuggerCoordinates {
 	}
 
 	private static TraceThread resolveThread(Trace trace, TraceSchedule time) {
+		TraceThread eventThread = time.getLastThread(trace);
+		if (eventThread != null) {
+			return eventThread;
+		}
 		long snap = time.getSnap();
 		return trace.getThreadManager()
 				.getLiveThreads(snap)
@@ -244,15 +244,14 @@ public class DebuggerCoordinates {
 	}
 
 	private static Integer resolveFrame(Target target, TraceThread thread, TraceSchedule time) {
-		if (target == null || target.getSnap() != time.getSnap() ||
-			!target.isSupportsFocus()) {
+		if (target == null || target.getSnap() != time.getSnap() || !target.isSupportsFocus()) {
 			return resolveFrame(thread, time);
 		}
 		return resolveFrame(target, target.getFocus());
 	}
 
-	private static KeyPath resolvePath(Target target, TraceThread thread,
-			Integer frame, TraceSchedule time) {
+	private static KeyPath resolvePath(Target target, TraceThread thread, Integer frame,
+			TraceSchedule time) {
 		if (target.getSnap() != time.getSnap() || !target.isSupportsFocus()) {
 			return resolvePath(target.getTrace(), thread, frame, time);
 		}
@@ -418,14 +417,19 @@ public class DebuggerCoordinates {
 			return NOWHERE;
 		}
 		long snap = newTime.getSnap();
+		TraceThread eventThread = newTime.getLastThread(trace);
 		boolean isThreadValid = thread == null ? false : thread.isValid(snap);
-		TraceThread newThread = isThreadValid ? thread : resolveThread(trace, target, newTime);
+		TraceThread newThread = eventThread != null
+				? eventThread
+				: isThreadValid
+						? thread
+						: resolveThread(trace, target, newTime);
 		// This will cause the frame to reset to 0 on every snap change. That's fair....
 		Integer newFrame = resolveFrame(newThread, newTime);
 		KeyPath threadOrFramePath = resolvePath(newThread, newFrame, newTime);
 		KeyPath newPath = choose(path, threadOrFramePath);
-		return new DebuggerCoordinates(trace, platform, target, newThread, view, newTime,
-			newFrame, newPath);
+		return new DebuggerCoordinates(trace, platform, target, newThread, view, newTime, newFrame,
+			newPath);
 	}
 
 	/**
@@ -478,8 +482,7 @@ public class DebuggerCoordinates {
 	}
 
 	private DebuggerCoordinates replaceView(TraceProgramView newView) {
-		return new DebuggerCoordinates(trace, platform, target, thread, newView, time, frame,
-			path);
+		return new DebuggerCoordinates(trace, platform, target, thread, newView, time, frame, path);
 	}
 
 	private static TraceSchedule resolveTime(TraceProgramView view) {
@@ -532,9 +535,8 @@ public class DebuggerCoordinates {
 		if (object == null) {
 			return null;
 		}
-		TraceStackFrame frame = object.queryCanonicalAncestorsInterface(TraceStackFrame.class)
-				.findFirst()
-				.orElse(null);
+		TraceStackFrame frame =
+			object.queryCanonicalAncestorsInterface(TraceStackFrame.class).findFirst().orElse(null);
 		return frame == null ? null : frame.getLevel();
 	}
 
@@ -549,15 +551,13 @@ public class DebuggerCoordinates {
 			return new DebuggerCoordinates(trace, platform, target, thread, view, time, frame,
 				newPath);
 		}
-		TraceThread newThread = target != null
-				? resolveThread(target, newPath)
-				: resolveThread(trace, newPath);
-		Integer newFrame = target != null
-				? resolveFrame(target, newPath)
-				: resolveFrame(trace, newPath);
+		TraceThread newThread =
+			target != null ? resolveThread(target, newPath) : resolveThread(trace, newPath);
+		Integer newFrame =
+			target != null ? resolveFrame(target, newPath) : resolveFrame(trace, newPath);
 
-		return new DebuggerCoordinates(trace, platform, target, newThread, view, time,
-			newFrame, newPath);
+		return new DebuggerCoordinates(trace, platform, target, newThread, view, time, newFrame,
+			newPath);
 	}
 
 	public DebuggerCoordinates pathNonCanonical(KeyPath newPath) {
@@ -718,7 +718,7 @@ public class DebuggerCoordinates {
 			coordState.putLong(KEY_THREAD_KEY, thread.getKey());
 		}
 		if (time != null) {
-			coordState.putString(KEY_TIME, time.toString(TimeRadix.DEC));
+			coordState.putString(KEY_TIME, time.toString(Radix.DEC));
 		}
 		if (frame != null) {
 			coordState.putInt(KEY_FRAME, frame);
@@ -739,15 +739,12 @@ public class DebuggerCoordinates {
 		ProjectData projData = tool.getProject().getProjectData(projLoc);
 		if (projData == null) {
 			try {
-				// FIXME! orphaned instance - transient in nature
-				projData = new DefaultProjectData(projLoc, false, false);
+				projData = tool.getProject().addProjectView(projLoc.getURL(), false);
+				if (projData == null) { // still
+					return null;
+				}
 			}
-			catch (NotOwnerException e) {
-				Msg.error(DebuggerCoordinates.class,
-					"Not project owner: " + projLoc + "(" + pathname + ")");
-				return null;
-			}
-			catch (IOException | LockException e) {
+			catch (IOException e) {
 				Msg.error(DebuggerCoordinates.class, "Project error: " + e.getMessage());
 				return null;
 			}
@@ -791,7 +788,7 @@ public class DebuggerCoordinates {
 		String timeSpec = coordState.getString(KEY_TIME, null);
 		TraceSchedule time;
 		try {
-			time = TraceSchedule.parse(timeSpec, TimeRadix.DEC);
+			time = TraceSchedule.parse(timeSpec, Radix.DEC);
 		}
 		catch (Exception e) {
 			Msg.error(DebuggerCoordinates.class,

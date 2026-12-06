@@ -29,7 +29,7 @@ import java.util.function.Function;
 
 import javax.swing.*;
 
-import org.jdom.Element;
+import org.jdom2.Element;
 
 import docking.*;
 import docking.action.*;
@@ -55,7 +55,7 @@ import ghidra.framework.plugintool.dialog.ManagePluginsDialog;
 import ghidra.framework.plugintool.mgr.*;
 import ghidra.framework.plugintool.util.*;
 import ghidra.framework.project.ProjectDataService;
-import ghidra.framework.project.extensions.ExtensionTableProvider;
+import ghidra.framework.project.extensions.ExtensionTableDialog;
 import ghidra.util.*;
 import ghidra.util.exception.CancelledException;
 import ghidra.util.task.*;
@@ -339,7 +339,7 @@ public abstract class PluginTool extends AbstractDockingTool {
 	 * Displays the extensions installation dialog.
 	 */
 	public void showExtensions() {
-		showDialog(new ExtensionTableProvider(this));
+		showDialog(new ExtensionTableDialog(this));
 	}
 
 	/**
@@ -894,19 +894,6 @@ public abstract class PluginTool extends AbstractDockingTool {
 
 	/**
 	 * Add plugins to the tool.
-	 * @param classNames array of plugin class names
-	 * @throws PluginException if a plugin could not be constructed, or
-	 * there was problem executing its init() method, or if a plugin of this
-	 * class already exists in the tool
-	 * @deprecated use {@link #addPlugins(Collection)}
-	 */
-	@Deprecated(since = "10.2", forRemoval = true)
-	public void addPlugins(String[] classNames) throws PluginException {
-		addPlugins(Arrays.asList(classNames));
-	}
-
-	/**
-	 * Add plugins to the tool.
 	 * @param classNames collection of plugin class names
 	 * @throws PluginException if a plugin could not be constructed, or
 	 * there was problem executing its init() method, or if a plugin of this
@@ -933,16 +920,6 @@ public abstract class PluginTool extends AbstractDockingTool {
 	/**
 	 * Remove the array of plugins from the tool.
 	 * @param plugins array of plugins to remove
-	 * @deprecated use {@link #removePlugins(List)}
-	 */
-	@Deprecated(since = "10.2", forRemoval = true)
-	public void removePlugins(Plugin[] plugins) {
-		removePlugins(Arrays.asList(plugins));
-	}
-
-	/**
-	 * Remove the array of plugins from the tool.
-	 * @param plugins array of plugins to remove
 	 */
 	public void removePlugins(List<Plugin> plugins) {
 		Swing.runNow(() -> {
@@ -955,6 +932,9 @@ public abstract class PluginTool extends AbstractDockingTool {
 		});
 	}
 
+	/**
+	 * {@return true if the tool has unsaved data}
+	 */
 	public boolean hasUnsavedData() {
 		return pluginMgr.hasUnsavedData();
 	}
@@ -1084,6 +1064,23 @@ public abstract class PluginTool extends AbstractDockingTool {
 		addAction(saveAsAction);
 	}
 
+	protected void addSaveAllDataAction() {
+
+		new ActionBuilder("Save All Tool Data", ToolConstants.TOOL_OWNER)
+				.menuPath(ToolConstants.MENU_FILE, "Save All...")
+				.menuGroup(ToolConstants.MENU_GROUP_FILE_SAVE)
+				.description("Save All Tool Data")
+				.helpLocation(new HelpLocation(ToolConstants.TOOL_HELP_TOPIC, "Save_All"))
+				.enabledWhen(c -> hasUnsavedData())
+				.onAction(c -> {
+
+					if (canStopTasks()) {
+						savePluginData();
+					}
+				})
+				.buildAndInstall(this);
+	}
+
 	/**
 	 * Adds actions to the tool for transferring focus to the first component in the next
 	 * or previous dockable component provider.
@@ -1146,6 +1143,37 @@ public abstract class PluginTool extends AbstractDockingTool {
 	}
 
 	protected void addHelpActions() {
+
+		HelpService help = Help.getHelpService();
+
+		int subgroup = 0;
+		new ActionBuilder("Contents", ToolConstants.TOOL_OWNER)
+				.menuPath(ToolConstants.MENU_HELP, "&Contents")
+				.menuGroup(ToolConstants.HELP_CONTENTS_MENU_GROUP, Integer.toString(subgroup++))
+				.helpLocation(new HelpLocation("Misc", "Welcome_to_Ghidra_Help"))
+				.inWindow(ActionBuilder.When.ALWAYS)
+				.onAction(c -> help.showHelp(null, false, getToolFrame()))
+				.buildAndInstall(this);
+
+		new ActionBuilder("Accessibility", ToolConstants.TOOL_OWNER)
+				.menuPath(ToolConstants.MENU_HELP, "&Accessibility")
+				.menuGroup(ToolConstants.HELP_CONTENTS_MENU_GROUP, Integer.toString(subgroup++))
+				.helpLocation(new HelpLocation("Accessibility", "AccessibilityOverview"))
+				.inWindow(ActionBuilder.When.ALWAYS)
+				.onAction(c -> {
+					help.showHelp(new HelpLocation("Accessibility", "AccessibilityOverview"));
+				})
+				.buildAndInstall(this);
+
+		new ActionBuilder("User Agreement", ToolConstants.TOOL_OWNER)
+				.menuPath(ToolConstants.MENU_HELP, "&User Agreement")
+				.menuGroup(ToolConstants.HELP_CONTENTS_MENU_GROUP, Integer.toString(subgroup++))
+				.helpLocation(new HelpLocation(ToolConstants.ABOUT_HELP_TOPIC, "User_Agreement"))
+				.inWindow(ActionBuilder.When.ALWAYS)
+				.onAction(
+					c -> DockingWindowManager.showDialog(new UserAgreementDialog(false, false)))
+				.buildAndInstall(this);
+
 		new ActionBuilder("About Ghidra", ToolConstants.TOOL_OWNER)
 				.menuPath(ToolConstants.MENU_HELP, "&About Ghidra")
 				.menuGroup("ZZA")
@@ -1154,16 +1182,7 @@ public abstract class PluginTool extends AbstractDockingTool {
 				.onAction(c -> DockingWindowManager.showDialog(new AboutDialog()))
 				.buildAndInstall(this);
 
-		new ActionBuilder("User Agreement", ToolConstants.TOOL_OWNER)
-				.menuPath(ToolConstants.MENU_HELP, "&User Agreement")
-				.menuGroup(ToolConstants.HELP_CONTENTS_MENU_GROUP)
-				.helpLocation(new HelpLocation(ToolConstants.ABOUT_HELP_TOPIC, "User_Agreement"))
-				.inWindow(ActionBuilder.When.ALWAYS)
-				.onAction(
-					c -> DockingWindowManager.showDialog(new UserAgreementDialog(false, false)))
-				.buildAndInstall(this);
-
-		final ErrorReporter reporter = ErrLogDialog.getErrorReporter();
+		ErrorReporter reporter = ErrLogDialog.getErrorReporter();
 		if (reporter != null) {
 			new ActionBuilder("Report Bug", ToolConstants.TOOL_OWNER)
 					.menuPath(ToolConstants.MENU_HELP, "&Report Bug...")
@@ -1173,16 +1192,6 @@ public abstract class PluginTool extends AbstractDockingTool {
 					.onAction(c -> reporter.report(getToolFrame(), "User Bug Report", null))
 					.buildAndInstall(this);
 		}
-
-		HelpService help = Help.getHelpService();
-
-		new ActionBuilder("Contents", ToolConstants.TOOL_OWNER)
-				.menuPath(ToolConstants.MENU_HELP, "&Contents")
-				.menuGroup(ToolConstants.HELP_CONTENTS_MENU_GROUP)
-				.helpLocation(new HelpLocation("Misc", "Welcome_to_Ghidra_Help"))
-				.inWindow(ActionBuilder.When.ALWAYS)
-				.onAction(c -> help.showHelp(null, false, getToolFrame()))
-				.buildAndInstall(this);
 	}
 
 	/**
@@ -1217,32 +1226,41 @@ public abstract class PluginTool extends AbstractDockingTool {
 		if (!canStopTasks()) {
 			return false;
 		}
+
+		// save or ignore all changed plugin data
+		if (!savePluginData()) {
+			return false;
+		}
+
 		if (!canClosePlugins()) {
 			return false;
 		}
-		if (!pluginMgr.saveData()) {
-			return false;
-		}
+
 		return doSaveTool();
 	}
 
-	/**
-	 * Normally, tools are not allowed to close while tasks are running in that tool as it
-	 * could leave the application in an unstable state. Tools that exit the application
-	 * (such as the FrontEndTool) can override this so that the user can terminate running tasks
-	 * and not have that prevent exiting the application.
-	 * @return whether the user is allowed to terminate tasks so that the tool can be closed.
-	 */
-	protected boolean allowTerminatingTasksWhenClosing() {
-		return false;
+	private boolean savePluginData() {
+		return pluginMgr.saveData();
+	}
+
+	protected Set<PluginSaveable> getUnsavedData() {
+		return pluginMgr.getUnsavedData();
+	}
+
+	protected PluginSaveable getSaveable(DomainObject dobj) {
+		return pluginMgr.getSaveable(dobj);
 	}
 
 	/**
-	 * Checks if this tool's plugins are in a state to be closed.
+	 * Checks if this tool's plugins are in a state to be closed. This method should not trigger a
+	 * prompt to the user to save data.  This allows the Front End tool to ask plugins if they can
+	 * close without prompting to save data twice. Most plugins do not override this method.
+	 * {@link Plugin#canClose()}.
+	 * 
 	 * @return true if all the plugins in the tool can be closed without further user input.
 	 */
 	protected boolean canClosePlugins() {
-		return pluginMgr.canClose();
+		return pluginMgr.canClosePlugins();
 	}
 
 	/**

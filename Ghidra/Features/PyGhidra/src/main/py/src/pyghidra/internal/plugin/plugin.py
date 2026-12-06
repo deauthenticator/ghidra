@@ -20,6 +20,7 @@ import logging
 import re
 import sys
 import threading
+import traceback
 import types
 from code import InteractiveConsole
 from typing import Generator
@@ -30,14 +31,15 @@ from ghidra.pyghidra import PyGhidraScriptProvider, PyGhidraPlugin
 from ghidra.pyghidra.interpreter import PyGhidraConsole
 from ghidra.util.task import TaskMonitor
 from java.io import BufferedReader, InputStreamReader # type:ignore @UnresolvedImport
+from java.lang import Boolean # type:ignore @UnresolvedImport
 from java.lang import String # type:ignore @UnresolvedImport 
 from java.lang import Thread as JThread # type:ignore @UnresolvedImport
 from java.util import Collections # type:ignore @UnresolvedImport
 from java.util.function import Consumer # type:ignore @UnresolvedImport
-from jpype import JClass, JImplements, JOverride
+from jpype import JClass, JImplements, JOverride, JException
 
 from pyghidra.internal.plugin.completions import PythonCodeCompleter
-from pyghidra.script import PyGhidraScript
+from pyghidra.script import PyGhidraScript, print_stacktrace
 
 
 logger = logging.getLogger(__name__)
@@ -171,6 +173,7 @@ class PyConsole(InteractiveConsole):
         self._script.set(state, ScriptControls(console, TaskMonitor.DUMMY))
         self._state = ConsoleState.RESET
         self._completer = PythonCodeCompleter(self)
+        self._orig_modules = sys.modules.copy()
 
     def raw_input(self, prompt=''):
         self._console.setPrompt(prompt)
@@ -238,6 +241,11 @@ class PyConsole(InteractiveConsole):
 
         # this resets the locals, and gets a new code compiler
         super().__init__(locals=PyGhidraScript(self._script))
+        
+        # restore sys.modules to its original state
+        if not Boolean.getBoolean("pyghidra.sys.modules.restore.disable"):
+            for k in list(set(sys.modules) - set(self._orig_modules)):
+                sys.modules.pop(k, None)
     
     @property
     def name(self) -> str:
@@ -284,13 +292,12 @@ class PyConsole(InteractiveConsole):
         finally:
             self._writer = self._out
 
-    def showsyntaxerror(self, filename=None):
+    def showsyntaxerror(self, filename=None, **kwargs):
         with self.redirect_writer():
-            super().showsyntaxerror(filename=filename)
+            super().showsyntaxerror(filename=filename, **kwargs)
 
     def showtraceback(self) -> None:
-        with self.redirect_writer():
-            super().showtraceback()
+        print_stacktrace(self._script, "<console>")
 
     @contextlib.contextmanager
     def _run_context(self) -> Generator[None, None, None]:

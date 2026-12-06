@@ -19,6 +19,7 @@ import static ghidra.framework.model.DomainObjectEvent.*;
 import static ghidra.program.util.ProgramEvent.*;
 
 import java.awt.event.*;
+import java.io.IOException;
 import java.util.*;
 import java.util.function.Supplier;
 
@@ -26,10 +27,10 @@ import javax.swing.*;
 
 import docking.*;
 import docking.action.*;
+import docking.action.builder.ActionBuilder;
 import docking.options.OptionsService;
 import docking.widgets.fieldpanel.FieldPanel;
 import edu.uci.ics.jung.graph.Graph;
-import generic.stl.Pair;
 import generic.theme.GIcon;
 import ghidra.app.context.ListingActionContext;
 import ghidra.app.nav.*;
@@ -59,6 +60,7 @@ import ghidra.util.datastruct.WeakDataStructureFactory;
 import ghidra.util.datastruct.WeakSet;
 import ghidra.util.exception.AssertException;
 import ghidra.util.task.SwingUpdateManager;
+import ghidra.util.task.TaskLauncher;
 
 public class FGProvider extends VisualGraphComponentProvider<FGVertex, FGEdge, FunctionGraph>
 		implements Navigatable, DomainObjectListener {
@@ -142,6 +144,8 @@ public class FGProvider extends VisualGraphComponentProvider<FGVertex, FGEdge, F
 
 	}
 
+	// Note: these are actions that only appear in the FGProvider windows and not other function
+	// graph windows, such as the function compare windows.
 	private void createActions() {
 
 		actionManager = new FGActionManager(controller, plugin.getName());
@@ -166,7 +170,6 @@ public class FGProvider extends VisualGraphComponentProvider<FGVertex, FGEdge, F
 		cloneAction.setToolBarData(new ToolBarData(image, toolbarEndGroup));
 		cloneAction.setDescription(
 			"Create a snapshot (disconnected) copy of this Function Graph window");
-		cloneAction.setHelpLocation(new HelpLocation("Snapshots", "Snapshots_Start"));
 		cloneAction.setHelpLocation(
 			new HelpLocation("FunctionGraphPlugin", "Function_Graph_Action_Snapshot"));
 		cloneAction.setKeyBindingData(new KeyBindingData(KeyEvent.VK_T,
@@ -191,8 +194,52 @@ public class FGProvider extends VisualGraphComponentProvider<FGVertex, FGEdge, F
 			new MenuData(new String[] { "Properties" }, null, popupVeryLastGroup));
 		optionsAction.setHelpLocation(new HelpLocation("FunctionGraphPlugin", "Options"));
 
+		String popupEndPopupGroup = "zzzoom";
+		DockingAction saveGraphViewImageAction = new ActionBuilder("Save Graph View Image", owner)
+				.popupMenuPath("Save Image", "Current View...")
+				.popupMenuGroup(popupEndPopupGroup)
+				.helpLocation(new HelpLocation(getOwner(), "Save_Image"))
+				.withContext(FunctionGraphValidGraphActionContextIf.class)
+				.onAction(c -> saveImage(false))
+				.build();
+
+		DockingAction saveFullGraphImageAction = new ActionBuilder("Save Graph Full Image", owner)
+				.popupMenuPath("Save Image", "Full Graph...")
+				.popupMenuGroup(popupEndPopupGroup)
+				.helpLocation(new HelpLocation(getOwner(), "Save_Image"))
+				.withContext(FunctionGraphValidGraphActionContextIf.class)
+				.onAction(c -> saveImage(true))
+				.build();
+
+		tool.setMenuGroup(new String[] { "Save Image" }, popupEndPopupGroup, "zzzsubgroup");
+
 		addLocalAction(cloneAction);
 		addLocalAction(optionsAction);
+		addLocalAction(saveGraphViewImageAction);
+		addLocalAction(saveFullGraphImageAction);
+	}
+
+	private void saveImage(boolean fullGraph) {
+
+		TaskLauncher.launchModal("Preparing to Save Graph Image", tm -> {
+
+			try {
+				FGImageSaver saver = new FGImageSaver(controller.getView());
+				if (fullGraph) {
+					saver.saveFullGraphToImage();
+				}
+				else {
+					saver.saveGraphViewToImage();
+				}
+				setStatusInfo("Saved image file");
+			}
+			catch (IOException e) {
+				Msg.error(this, "Error saving graph image", e);
+				tool.setStatusInfo("Error saving image. See log.", true);
+			}
+
+		});
+
 	}
 
 	@Override
@@ -426,41 +473,47 @@ public class FGProvider extends VisualGraphComponentProvider<FGVertex, FGEdge, F
 	}
 
 	private void updateTitle() {
-		Pair<String, String> result = getTitleFromGraphData("Function Graph");
-		String title = result.first;
-		String subTitle = result.second;
+		GraphTitle graphTitle = getTitleFromGraphData("Function Graph");
+		String title = graphTitle.title;
+		String subTitle = graphTitle.subTitle;
+		String tabText = "Function Graph";
 
 		if (!isConnected()) {
 			title = "[" + title + "]";
+			tabText = "[" + graphTitle.functionName + "]";
 		}
 
 		setTitle(title);
 		setSubTitle(subTitle);
+		setTabText(tabText);
 	}
 
-	private Pair<String, String> getTitleFromGraphData(String title) {
+	private GraphTitle getTitleFromGraphData(String title) {
 
 		FGData graphData = controller.getFunctionGraphData();
-		Pair<String, String> result = new Pair<>(title, "");
 		if (graphData == null) {
-			return result;
+			return new GraphTitle(title, "", "");
 		}
 
 		Function function = graphData.getFunction();
 		if (function == null) {
-			return result;
+			return new GraphTitle(title, "", "");
 		}
 
 		FunctionGraph functionGraph = graphData.getFunctionGraph();
 		Graph<FGVertex, FGEdge> graph = functionGraph;
-		String first = "Function Graph";
 
+		String functionName = function.getName();
 		String programName =
 			(currentProgram != null) ? currentProgram.getDomainFile().getName() : "";
-		String second = function.getName() + " - " + graph.getVertexCount() + " vertices  (" +
+		String subTitle = functionName + " - " + graph.getVertexCount() + " vertices  (" +
 			programName + ")";
 
-		return new Pair<>(first, second);
+		return new GraphTitle(title, subTitle, functionName);
+	}
+
+	private record GraphTitle(String title, String subTitle, String functionName) {
+
 	}
 
 	void doSetProgram(Program newProgram) {
@@ -1058,6 +1111,7 @@ public class FGProvider extends VisualGraphComponentProvider<FGVertex, FGEdge, F
 
 	@Override
 	public void componentHidden() {
+		updateLocationUpdateManager.stop();
 		storeLocation(null);
 		controller.primaryProviderHidden();
 		super.componentHidden();
@@ -1067,10 +1121,11 @@ public class FGProvider extends VisualGraphComponentProvider<FGVertex, FGEdge, F
 	public void componentShown() {
 		super.componentShown();
 
-		if (currentLocation == null) {
-			return;
+		ProgramLocation loc = plugin.getProgramLocation();
+		storeLocation(loc);
+		if (loc != null) {
+			refreshAndResetPerspective();
 		}
-		refreshAndResetPerspective();
 	}
 
 	@Override

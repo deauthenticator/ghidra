@@ -64,8 +64,7 @@ public class FormatStringAnalyzer extends AbstractAnalyzer {
 		super(NAME, DESCRIPTION, AnalyzerType.FUNCTION_SIGNATURES_ANALYZER);
 		setSupportsOneTimeAnalysis();
 		setPriority(AnalysisPriority.LOW_PRIORITY);
-		setDefaultEnablement(false);
-		setPrototype();
+		setDefaultEnablement(true);
 	}
 
 	@Override
@@ -166,8 +165,6 @@ public class FormatStringAnalyzer extends AbstractAnalyzer {
 		DecompilerCallback<Void> callback = initDecompilerCallback(program, stringsByAddress,
 			variadicFunctionNames, namesToParameters, namesToReturn);
 		if (toDecompile.isEmpty()) {
-			Msg.info(this, "No functions detected that make variadic function calls with " +
-				"format strings containing format specifiers");
 			return;
 		}
 		try {

@@ -4,9 +4,9 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *      http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -21,11 +21,11 @@ import java.util.*;
 
 import org.junit.*;
 
-import generic.test.TestUtils;
 import ghidra.app.cmd.disassemble.DisassembleCommand;
 import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.program.database.ProgramBuilder;
 import ghidra.program.database.ProgramDB;
+import ghidra.program.database.external.ExternalManagerDB;
 import ghidra.program.database.function.OverlappingFunctionException;
 import ghidra.program.model.address.*;
 import ghidra.program.model.data.*;
@@ -404,7 +404,8 @@ public class SymbolManagerTest extends AbstractGhidraHeadedIntegrationTest {
 			Symbol[] symbols = symbolTable.getSymbols(address);
 			assertEquals("DAT_0481_00b6", symbols[0].getName());
 
-			TestUtils.invokeInstanceMethod("refresh", symbols[0]);
+			SymbolDB symbolDb = (SymbolDB) symbols[0];
+			symbolDb.refresh(null);
 			assertEquals("DAT_0481_00b6", symbols[0].getName());
 		}
 		finally {
@@ -1114,6 +1115,45 @@ public class SymbolManagerTest extends AbstractGhidraHeadedIntegrationTest {
 	}
 
 	@Test
+	public void testGetSymbolsByLibrary() throws Exception {
+		ExternalManagerDB extMgr = program.getExternalManager();
+		extMgr.addExtLocation("lib1", "bob", null, SourceType.USER_DEFINED);
+		extMgr.addExtLocation("lib1", "joe", null, SourceType.USER_DEFINED);
+		extMgr.addExtFunction("lib2", "alpha", null, SourceType.USER_DEFINED);
+		extMgr.addExtLocation("lib2", "beta", null, SourceType.USER_DEFINED);
+
+		Symbol librarySymbol = st.getLibrarySymbol("lib1");
+		Library lib1 = (Library) librarySymbol.getObject();
+		SymbolIterator it = st.getSymbols(lib1);
+		assertTrue(it.hasNext());
+		assertEquals("bob", it.next().getName());
+		assertTrue(it.hasNext());
+		assertEquals("joe", it.next().getName());
+		assertFalse(it.hasNext());
+
+		librarySymbol = st.getLibrarySymbol("lib2");
+		Library lib2 = (Library) librarySymbol.getObject();
+		it = st.getSymbols(lib2);
+		assertTrue(it.hasNext());
+		assertEquals("alpha", it.next().getName());
+		assertTrue(it.hasNext());
+		assertEquals("beta", it.next().getName());
+		assertFalse(it.hasNext());
+
+	}
+
+	@Test
+	public void testGetExtSymbolByNameNamespaceAddress() throws Exception {
+		ExternalManagerDB extMgr = program.getExternalManager();
+		ExternalLocation extFunction =
+			extMgr.addExtFunction((Library) null, null, addr(0), SourceType.IMPORTED);
+
+		Symbol symbol =
+			st.getSymbol("EXT_FUN_00000000", extFunction.getExternalSpaceAddress(), null);
+		assertEquals(extFunction.getSymbol(), symbol);
+	}
+
+	@Test
 	public void testSymbolSearcherIterator() throws Exception {
 		createLabel(addr(100), "Four");
 		createLabel(addr(100), "Five");
@@ -1276,11 +1316,11 @@ public class SymbolManagerTest extends AbstractGhidraHeadedIntegrationTest {
 		// External space before memory space
 		Symbol s = it.next();
 		assertNotNull(s);
-		assertEquals("Test::7", s.getName(true));
+		assertEquals("7", s.getName(true));
 		assertEquals(extAddr(1), s.getAddress());
 		s = it.next();
 		assertNotNull(s);
-		assertEquals("Test::8", s.getName(true));
+		assertEquals("8", s.getName(true));
 		assertEquals(extAddr(2), s.getAddress());
 
 		s = it.next();
@@ -1301,12 +1341,12 @@ public class SymbolManagerTest extends AbstractGhidraHeadedIntegrationTest {
 		assertTrue(it.hasNext());
 		s = it.next();
 		assertNotNull(s);
-		assertEquals("Test::7", s.getName(true));
+		assertEquals("7", s.getName(true));
 
 		assertTrue(it.hasNext());
 		s = it.next();
 		assertNotNull(s);
-		assertEquals("Test::8", s.getName(true));
+		assertEquals("8", s.getName(true));
 
 		for (int i = 1; i <= 6; i++) {
 			assertTrue(it.hasNext());
@@ -1613,7 +1653,7 @@ public class SymbolManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 		AddressSet set1 = new AddressSet();
 		set1.addRange(addr(100), addr(150));
-		Function f1 = listing.createFunction("aaaa", addr(100), set1, SourceType.USER_DEFINED);
+		listing.createFunction("aaaa", addr(100), set1, SourceType.USER_DEFINED);
 
 		AddressSet set2 = new AddressSet();
 		set2.addRange(addr(200), addr(250));
@@ -1839,15 +1879,12 @@ public class SymbolManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 	@Test
 	public void testCreateLibScope() throws Exception {
-		Namespace scope = st.createExternalLibrary("TestScope", SourceType.USER_DEFINED);
-		assertNotNull(scope);
-		assertEquals("TestScope", scope.getName());
-		assertTrue(scope.getBody().isEmpty());
-		assertTrue(scope instanceof Library);
-		assertEquals(globalScope, scope.getParentNamespace());
+		Library library = st.createExternalLibrary("TestScope", SourceType.USER_DEFINED);
+		assertNotNull(library);
+		assertEquals("TestScope", library.getName());
 
-		Symbol symbol = scope.getSymbol();
-		assertEquals(scope.getName(), symbol.getName());
+		Symbol symbol = library.getSymbol();
+		assertEquals(library.getName(), symbol.getName());
 		assertEquals(globalScope, symbol.getParentNamespace());
 	}
 
@@ -2220,7 +2257,7 @@ public class SymbolManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 		AddressSet set1 = new AddressSet();
 		set1.addRange(addr(100), addr(150));
-		Function f1 = listing.createFunction("fredFunc", addr(100), set1, SourceType.USER_DEFINED);
+		listing.createFunction("fredFunc", addr(100), set1, SourceType.USER_DEFINED);
 
 		AddressSet set2 = new AddressSet();
 		set2.addRange(addr(200), addr(250));
@@ -2286,9 +2323,6 @@ public class SymbolManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 		Namespace scope = st.createClass(null, "TestScope", SourceType.USER_DEFINED);
 		assertTrue(s.isValidParent(scope));
-
-		scope = st.createExternalLibrary("ExtLib", SourceType.USER_DEFINED);
-		assertTrue(!s.isValidParent(scope));
 	}
 
 	@Test
@@ -2382,7 +2416,7 @@ public class SymbolManagerTest extends AbstractGhidraHeadedIntegrationTest {
 			// good
 		}
 
-		Namespace scope = st.createClass(lib, "TestClass", SourceType.USER_DEFINED);
+		Namespace scope = st.createClass(null, "TestClass", SourceType.USER_DEFINED);
 		assertTrue(extSym.isValidParent(scope));
 		extFunc.setParentNamespace(scope);
 
@@ -2419,7 +2453,8 @@ public class SymbolManagerTest extends AbstractGhidraHeadedIntegrationTest {
 				createLabel(addr(offset), "offset" + offset);
 			}
 			int total = 0;
-			for (Symbol s : symbolTable.getAllSymbols(true)) {
+			SymbolIterator it = symbolTable.getAllSymbols(true);
+			for (; it.hasNext(); it.next()) {
 				total += 1;
 			}
 			assertEquals(offset, total);

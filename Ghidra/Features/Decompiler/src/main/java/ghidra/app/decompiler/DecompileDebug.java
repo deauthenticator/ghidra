@@ -37,6 +37,7 @@ import ghidra.program.model.mem.MemoryAccessException;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.pcode.*;
 import ghidra.program.model.symbol.Namespace;
+import ghidra.program.model.symbol.RefType;
 import ghidra.util.Msg;
 import ghidra.util.xml.SpecXmlUtils;
 
@@ -522,12 +523,7 @@ public class DecompileDebug {
 				if (parent == null) {
 					break;
 				}
-				if (HighFunction.collapseToGlobal(parent)) {
-					key = Long.valueOf(Namespace.GLOBAL_NAMESPACE_ID);
-				}
-				else {
-					key = Long.valueOf(parent.getID());
-				}
+				key = Long.valueOf(parent.getID());
 				parent = namespaceMap.get(key);
 				if (parent == null) {
 					break;
@@ -564,9 +560,7 @@ public class DecompileDebug {
 			}
 			datahead.append(">\n");
 			if (parentNamespace != null) {
-				long parentId =
-					HighFunction.collapseToGlobal(parentNamespace) ? Namespace.GLOBAL_NAMESPACE_ID
-							: parentNamespace.getID();
+				long parentId = parentNamespace.getID();
 				datahead.append("<parent");
 				SpecXmlUtils.encodeUnsignedIntegerAttribute(datahead, "id", parentId);
 				datahead.append("/>\n");
@@ -699,9 +693,6 @@ public class DecompileDebug {
 
 	public void getNamespacePath(Namespace namespace) {
 		while (namespace != null) {
-			if (HighFunction.collapseToGlobal(namespace)) {
-				break;		// Treat library namespace as root
-			}
 			dbscope.add(namespace);		// Add namespace to guarantee <scope> tag
 			database.add(null);			// Even if there isn't necessarily any symbols
 			namespace = namespace.getParentNamespace();
@@ -709,7 +700,7 @@ public class DecompileDebug {
 	}
 
 	public void getMapped(Namespace namespc, String res) {
-		if (namespc == null || HighFunction.collapseToGlobal(namespc)) {
+		if (namespc == null) {
 			dbscope.add(globalnamespace);
 		}
 		else {
@@ -777,6 +768,37 @@ public class DecompileDebug {
 		AddressXML.encode(encoder, addr);
 		encoder.closeElement(ELEM_FLOW);
 		flowoverride.add(encoder.toString());
+	}
+
+	public void addDestinationOverride(Address addr, Address destAddr, String type)
+			throws IOException {
+		XmlEncode encoder = new XmlEncode();
+		encoder.openElement(ELEM_CALLDEST);
+		encoder.writeString(ATTRIB_TYPE, type);
+		AddressXML.encode(encoder, func.getEntryPoint());
+		AddressXML.encode(encoder, addr);
+		AddressXML.encode(encoder, destAddr);
+		encoder.closeElement(ELEM_CALLDEST);
+		flowoverride.add(encoder.toString());
+	}
+
+	public void handleOverrides(Address addr, Instruction instr) throws IOException {
+		InstructionPcodeOverride over = new InstructionPcodeOverride(instr);
+		FlowOverride flowOverride = over.getFlowOverride();
+		if (flowOverride != FlowOverride.NONE)
+			addFlowOverride(addr, flowOverride);
+		Address destAddr = over.getOverridingReference(RefType.CALL_OVERRIDE_UNCONDITIONAL);
+		if (destAddr != null) {
+			addDestinationOverride(addr, destAddr, "call_call");
+		}
+		destAddr = over.getOverridingReference(RefType.CALLOTHER_OVERRIDE_CALL);
+		if (destAddr != null) {
+			addDestinationOverride(addr, destAddr, "callother_call");
+		}
+		destAddr = over.getOverridingReference(RefType.CALLOTHER_OVERRIDE_JUMP);
+		if (destAddr != null) {
+			addDestinationOverride(addr, destAddr, "callother_branch");
+		}
 	}
 
 	public void addInject(Address addr, String name, int injectType, String payload)

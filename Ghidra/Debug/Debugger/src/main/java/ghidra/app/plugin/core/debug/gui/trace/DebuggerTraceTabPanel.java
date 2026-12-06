@@ -35,13 +35,13 @@ import ghidra.framework.plugintool.*;
 import ghidra.framework.plugintool.annotation.AutoServiceConsumed;
 import ghidra.framework.plugintool.util.PluginEventListener;
 import ghidra.trace.model.Trace;
-import ghidra.trace.model.time.schedule.TraceSchedule.TimeRadix;
+import ghidra.util.Radix;
 import ghidra.util.Swing;
 import utilities.util.SuppressableCallback;
 import utilities.util.SuppressableCallback.Suppression;
 
 public class DebuggerTraceTabPanel extends GTabPanel<Trace>
-		implements PluginEventListener, DomainObjectListener {
+		implements PluginEventListener, DomainObjectListener, DomainFolderChangeListener {
 
 	private class TargetsChangeListener implements TargetPublicationListener {
 		@Override
@@ -79,6 +79,7 @@ public class DebuggerTraceTabPanel extends GTabPanel<Trace>
 		tool.addEventListener(TraceOpenedPluginEvent.class, this);
 		tool.addEventListener(TraceActivatedPluginEvent.class, this);
 		tool.addEventListener(TraceClosedPluginEvent.class, this);
+		tool.getProject().getProjectData().addDomainFolderChangeListener(this);
 
 		setNameFunction(this::getNameForTrace);
 		setIconFunction(this::getIconForTrace);
@@ -127,7 +128,7 @@ public class DebuggerTraceTabPanel extends GTabPanel<Trace>
 			// NOTE: Could use view's snap and time table's schedule, but not worth it.
 			return name + " (?)";
 		}
-		TimeRadix radix = trace.getTimeManager().getTimeRadix();
+		Radix radix = trace.getTimeManager().getTimeRadix();
 		String schedule = current.getTime().toString(radix);
 		if (schedule.length() > 15) {
 			schedule = "..." + schedule.substring(schedule.length() - 12);
@@ -208,6 +209,25 @@ public class DebuggerTraceTabPanel extends GTabPanel<Trace>
 	@Override
 	public void domainObjectChanged(DomainObjectChangedEvent ev) {
 		if (ev.getSource() instanceof Trace trace) {
+			refreshTab(trace);
+		}
+	}
+
+	@Override
+	public void domainFileRenamed(DomainFile file, String oldName) {
+		if (file.getOpenedDomainObject(this) instanceof Trace trace) {
+			try {
+				refreshTab(trace);
+			}
+			finally {
+				trace.release(this);
+			}
+		}
+	}
+
+	@Override
+	public void domainFileObjectOpenedForUpdate(DomainFile file, DomainObject object) {
+		if (object instanceof Trace trace) {
 			refreshTab(trace);
 		}
 	}

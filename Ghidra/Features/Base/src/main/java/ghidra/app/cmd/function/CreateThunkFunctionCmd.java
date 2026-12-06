@@ -462,7 +462,7 @@ public class CreateThunkFunctionCmd extends BackgroundCommand<Program> {
 		}
 
 		final AtomicInteger foundCount = new AtomicInteger(0);
-		SymbolicPropogator prop = new SymbolicPropogator(program,false);
+		SymbolicPropogator prop = new SymbolicPropogator(program, false);
 
 		// try to compute the thunk by flowing constants from the start of the block
 		prop.flowConstants(jumpBlockAt.getFirstStartAddress(), jumpBlockAt,
@@ -669,10 +669,12 @@ public class CreateThunkFunctionCmd extends BackgroundCommand<Program> {
 	}
 
 	/**
-	 * Handle conversion of label within reserved EXTERNAL block to a real 
-	 * external function which can be thunked.  This may be necessary when a
-	 * loaded symbol failed to identify itself as a function.  This will 
-	 * only handle single symbols contained within the global namespace.
+	 * Facilitates conversion of a global label within the reserved EXTERNAL block to an 
+	 * external function which can be thunked.  This may be necessary when a loaded symbol 
+	 * failed to identify itself as a function.
+	 * <p>
+	 * NOTE: If a suitable External symbol is found or created the original symbol for the 
+	 * thunk function will be removed.
 	 * 
 	 * @param program the program
 	 * @param entry function being created
@@ -696,10 +698,29 @@ public class CreateThunkFunctionCmd extends BackgroundCommand<Program> {
 		}
 		try {
 			ExternalManager extMgr = program.getExternalManager();
-			ExternalLocation extLoc =
-				extMgr.addExtFunction(Library.UNKNOWN, s.getName(), null, s.getSource());
+
+			Symbol externalSymbol = null;
+			for (Symbol symbol : symbolTable.getSymbols(s.getName())) {
+				// Only consider external symbols directly in a Library root Namespace
+				if (!symbol.isExternal() || !symbol.getParentNamespace().isGlobal()) {
+					continue;
+				}
+				if (externalSymbol != null) {
+					// multiple ambiguous external symbols - can't decide
+					return null;
+				}
+				externalSymbol = symbol;
+			}
+
+			if (externalSymbol == null) {
+				ExternalLocation extLoc =
+					extMgr.addExtFunction(Library.UNKNOWN, s.getName(), null, s.getSource());
+				externalSymbol = extLoc.getSymbol();
+			}
+
 			s.delete(); // remove original symbol from EXTERNAL block
-			return extLoc.getExternalSpaceAddress();
+
+			return externalSymbol.getAddress();
 		}
 		catch (DuplicateNameException | InvalidInputException e) {
 			// ignore - unexpected
@@ -745,21 +766,21 @@ public class CreateThunkFunctionCmd extends BackgroundCommand<Program> {
 
 		// conditional jumps/call terminators can't be thunks,
 		// unless not checkingForSideEffects and just trying to get possible thunk address.
-		
+
 		boolean isJump = flowType.isJump();
 		boolean isCall = flowType.isCall();
 		boolean isConditional = flowType.isConditional();
-		
+
 		// only jump/call are allowed
 		if (!(isJump || isCall)) {
 			return null;
 		}
-		
+
 		// no conditional jumps allowed
 		if (isJump && isConditional) {
 			return null;
 		}
-		
+
 		if (isCall) {
 			// Any conditional call considered as having side-effects
 			if (isConditional && checkForSideEffects) {
@@ -776,7 +797,7 @@ public class CreateThunkFunctionCmd extends BackgroundCommand<Program> {
 				}
 			}
 		}
-		
+
 		// program counter should be assumed to be used
 		// assume PC is used when considering registers that have been set
 		Register PC = program.getLanguage().getProgramCounter();
@@ -797,12 +818,12 @@ public class CreateThunkFunctionCmd extends BackgroundCommand<Program> {
 		}
 
 		Address flowingAddr = null;
-		
+
 		// if not checking for sideEffect registers set, or there are no side-effects
 		if (!checkForSideEffects || setRegisters.size() == 0) {
 			flowingAddr = getFlowingAddress(program, instr);
 		}
-		
+
 		return flowingAddr;
 	}
 

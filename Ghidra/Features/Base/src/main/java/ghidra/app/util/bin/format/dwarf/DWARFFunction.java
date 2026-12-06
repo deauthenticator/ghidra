@@ -16,7 +16,7 @@
 package ghidra.app.util.bin.format.dwarf;
 
 import static ghidra.app.util.bin.format.dwarf.DWARFTag.*;
-import static ghidra.app.util.bin.format.dwarf.attribs.DWARFAttribute.*;
+import static ghidra.app.util.bin.format.dwarf.attribs.DWARFAttributeId.*;
 
 import java.io.IOException;
 import java.util.*;
@@ -40,7 +40,7 @@ import ghidra.util.exception.*;
  * Represents a function that was read from DWARF information.
  */
 public class DWARFFunction {
-	public enum CommitMode { SKIP, FORMAL, STORAGE, }
+	public enum CommitMode { SKIP, FORMAL, STORAGE, NO_PARAMS }
 
 	public DIEAggregate diea;
 	public DWARFName name;
@@ -95,17 +95,22 @@ public class DWARFFunction {
 		dfunc.noReturn = diea.getBool(DW_AT_noreturn, false);
 
 		// Retrieve the frame base if it exists
-		DWARFLocationList frameBaseLocs = diea.getLocationList(DW_AT_frame_base);
-		if (!frameBaseLocs.isEmpty()) {
+		DWARFRegisterMappings regMappings = prog.getRegisterMappings();
+		if (regMappings.isValid() &&
+			diea.getLocationList(DW_AT_frame_base) instanceof DWARFLocationList frameBaseLocs &&
+			!frameBaseLocs.isEmpty()) {
+
 			DWARFLocation frameLoc = frameBaseLocs.getLocationContaining(dfunc.getEntryPc());
+
 			// get the framebase register, find where the frame is finally setup.
 			if (frameLoc != null) {
 				try {
 					DWARFExpressionEvaluator evaluator =
 						new DWARFExpressionEvaluator(diea.getCompilationUnit());
-					if (prog.getImportOptions().isUseStaticStackFrameRegisterValue()) {
+					if (prog.getImportOptions().isUseStaticStackFrameRegisterValue() &&
+						regMappings.isValid()) {
 						evaluator.setValReader(evaluator.withStaticStackRegisterValues(null,
-							prog.getRegisterMappings().getStackFrameRegisterOffset()));
+							regMappings.getStackFrameRegisterOffset()));
 					}
 					evaluator.evaluate(frameLoc.getExpr());
 					frameLoc.setResolvedValue(evaluator.popVarnode());
@@ -123,7 +128,41 @@ public class DWARFFunction {
 
 		int paramOrdinal = 0;
 		for (DIEAggregate paramDIEA : diea.getFunctionParamList()) {
-			DWARFVariable param = DWARFVariable.readParameter(paramDIEA, dfunc, paramOrdinal++);
+			DWARFVariable param =
+				DWARFVariable.readParameter(paramDIEA, dfunc, paramOrdinal++, true);
+			dfunc.params.add(param);
+		}
+		dfunc.varArg = !diea.getChildren(DW_TAG_unspecified_parameters).isEmpty();
+
+		return dfunc;
+	}
+
+	/**
+	 * Create a prototype-only function instance from the information found in the specified DIEA.
+	 * 
+	 * @param diea DW_TAG_subprogram {@link DIEAggregate}
+	 * @return new {@link DWARFFunction} 
+	 */
+	public static DWARFFunction readPrototype(DIEAggregate diea) {
+		DWARFProgram prog = diea.getProgram();
+		DWARFDataTypeManager dwarfDTM = prog.getDwarfDTM();
+
+		DWARFFunction dfunc = new DWARFFunction(diea, prog.getName(diea), DWARFRangeList.EMTPY);
+
+		dfunc.namespace = dfunc.name.getParentNamespace(prog.getGhidraProgram());
+		dfunc.sourceInfo = DWARFSourceInfo.create(diea);
+
+		// Check if the function is an external function
+		dfunc.isExternal = diea.getBool(DW_AT_external, false);
+		dfunc.noReturn = diea.getBool(DW_AT_noreturn, false);
+
+		dfunc.retval =
+			DWARFVariable.fromDataType(dfunc, dwarfDTM.getDataTypeForVariable(diea.getTypeRef()));
+
+		int paramOrdinal = 0;
+		for (DIEAggregate paramDIEA : diea.getFunctionParamList()) {
+			DWARFVariable param =
+				DWARFVariable.readParameter(paramDIEA, dfunc, paramOrdinal++, false);
 			dfunc.params.add(param);
 		}
 		dfunc.varArg = !diea.getChildren(DW_TAG_unspecified_parameters).isEmpty();
@@ -135,7 +174,9 @@ public class DWARFFunction {
 		this.diea = diea;
 		this.name = dni;
 		this.dwarfBody = dwarfBody;
-		this.address = diea.getProgram().getCodeAddress(dwarfBody.getFirstAddress());
+		this.address = !dwarfBody.isEmpty()
+				? diea.getProgram().getCodeAddress(dwarfBody.getFirstAddress())
+				: null;
 	}
 
 	public DWARFProgram getProgram() {
@@ -337,35 +378,17 @@ public class DWARFFunction {
 		}
 	}
 
-	//---------------------------------------------------------------------------------------------
-
-	public static AddressRange getFuncBody(DIEAggregate diea, boolean flattenDisjoint)
-			throws IOException {
-		// TODO: dw_at_entry_pc is also sometimes available, typically in things like inlined_subroutines
-		DWARFProgram dprog = diea.getProgram();
-		DWARFRangeList bodyRangeList = getFuncBodyRanges(diea);
-		if (bodyRangeList.isEmpty()) {
-			return null;
-		}
-		DWARFRange bodyRange =
-			flattenDisjoint ? bodyRangeList.getFlattenedRange() : bodyRangeList.getFirst();
-		return dprog.getAddressRange(bodyRange, true);
-	}
-
-	public static DWARFRangeList getFuncBodyRanges(DIEAggregate diea) throws IOException {
-		DWARFRange body = diea.getPCRange();
-		if (!body.isEmpty()) {
-			return new DWARFRangeList(body);
-		}
-		if (diea.hasAttribute(DW_AT_ranges)) {
-			return diea.getRangeList(DW_AT_ranges);
-		}
-		return DWARFRangeList.EMTPY;
-	}
-
 	public boolean syncWithExistingGhidraFunction(boolean createIfMissing) {
 		try {
 			Program currentProgram = getProgram().getGhidraProgram();
+			if (!currentProgram.getMemory().getExecuteSet().contains(address)) {
+				// NOTE: if func's DIE specifies a lowpc == 0, the calculated address will be
+				// the program's imagebase.  This typically can only be valid in .o files.
+				// If this binary is not a .o, and doesn't have executable segment at '0'
+				// (or where ever the binary was imported at), then the addr = 0 is probably
+				// just bad data that the toolchain put into the dwarf info.
+				return false; // dwarf function address info is probably bogus   
+			}
 			function = currentProgram.getListing().getFunctionAt(address);
 			if (function != null) {
 				if (function.hasNoReturn() && !noReturn) {
@@ -448,27 +471,33 @@ public class DWARFFunction {
 
 	public void updateFunctionSignature() {
 		try {
-			boolean includeStorageDetail = signatureCommitMode == CommitMode.STORAGE;
-			FunctionUpdateType functionUpdateType = includeStorageDetail
-					? FunctionUpdateType.CUSTOM_STORAGE
-					: FunctionUpdateType.DYNAMIC_STORAGE_ALL_PARAMS;
+			if (signatureCommitMode != CommitMode.NO_PARAMS) {
+				boolean includeStorageDetail = signatureCommitMode == CommitMode.STORAGE;
+				FunctionUpdateType functionUpdateType = includeStorageDetail
+						? FunctionUpdateType.CUSTOM_STORAGE
+						: FunctionUpdateType.DYNAMIC_STORAGE_ALL_PARAMS;
 
-			Parameter returnVar = retval.asReturnParameter(includeStorageDetail);
-			List<Parameter> parameters = getParameters(includeStorageDetail);
+				Parameter returnVar = retval.asReturnParameter(includeStorageDetail);
+				List<Parameter> parameters = getParameters(includeStorageDetail);
 
-			if (includeStorageDetail && !retval.isZeroByte() && retval.isMissingStorage()) {
-				// TODO: this logic is faulty and borks the auto _return_storage_ptr_ when present
-				// Update return value in a separate step as its storage isn't typically specified
-				// in dwarf info.
-				// This will allow automagical storage assignment for return value by ghidra.
-				function.updateFunction(callingConventionName, returnVar, List.of(),
-					FunctionUpdateType.DYNAMIC_STORAGE_ALL_PARAMS, true, SourceType.IMPORTED);
-				returnVar = null; // don't update it in the second call to updateFunction()
+				if (includeStorageDetail && !retval.isZeroByte() && retval.isMissingStorage()) {
+					// TODO: this logic is faulty and borks the auto _return_storage_ptr_ when present
+					// Update return value in a separate step as its storage isn't typically specified
+					// in dwarf info.
+					// This will allow automagical storage assignment for return value by ghidra.
+					function.updateFunction(callingConventionName, returnVar, List.of(),
+						FunctionUpdateType.DYNAMIC_STORAGE_ALL_PARAMS, true, SourceType.IMPORTED);
+					returnVar = null; // don't update it in the second call to updateFunction()
+				}
+
+				function.updateFunction(callingConventionName, returnVar, parameters,
+					functionUpdateType, true, SourceType.IMPORTED);
+				function.setVarArgs(varArg);
 			}
-
-			function.updateFunction(callingConventionName, returnVar, parameters,
-				functionUpdateType, true, SourceType.IMPORTED);
-			function.setVarArgs(varArg);
+			else {
+				// omit setting SourceType to allow other analyzers to provide param info
+				function.setCallingConvention(callingConventionName);
+			}
 			function.setNoReturn(noReturn);
 		}
 		catch (InvalidInputException | IllegalArgumentException | DuplicateNameException e) {
@@ -511,11 +540,88 @@ public class DWARFFunction {
 		return funcDef;
 	}
 
+	/**
+	 * Modify this instance using information from the other prototype function definition.
+	 * 
+	 * @param protoFunc function information found in a prototype decl
+	 */
+	public void setInfoFromPrototypeFunc(DWARFFunction protoFunc) {
+		isExternal = protoFunc.isExternal;
+		noReturn = protoFunc.noReturn;
+		retval = protoFunc.retval;
+		params = List.copyOf(protoFunc.params);
+		varArg = protoFunc.varArg;
+	}
+
+	/**
+	 * {@return boolean true if this function's signature lacks param and return info, false if
+	 * it has some info.  This is slightly different than #hasNoSignatureInformation(DIEAggregate)}
+	 */
+	public boolean isBlankSignature() {
+		return params.isEmpty() && !varArg && retval.isVoidType();
+	}
+
 	@Override
 	public String toString() {
 		return String.format(
 			"DWARFFunction [name=%s, address=%s, sourceInfo=%s, retval=%s, params=%s, function=%s, diea=%s, signatureCommitMode=%s]",
 			name, address, sourceInfo, retval, params, function, diea, signatureCommitMode);
+	}
+
+	//---------------------------------------------------------------------------------------------
+
+	/**
+	 * {@return true if the specified DIE is a prototype func definition, otherwise false}
+	 * 
+	 * @param diea {@link DIEAggregate} for a subprogram (ie. function)
+	 */
+	public static boolean isPrototypeFuncdecl(DIEAggregate diea) {
+		return diea.getTag() == DW_TAG_subprogram && diea.isDanglingDeclaration();
+	}
+
+	/**
+	 * Detects when the raw DIE info indicate that no signature information is present: 
+	 * no formal parameters, no DW_AT_prototyped flag, and a DW_TAG_unspecified_type return type
+	 * (or no return type at all).
+	 * <p>
+	 * Assemblers emit this shape for functions defined in assembly source (e.g. gas
+	 * with --gdwarf only records name, address range and an unspecified return type),
+	 * where the parameters and return value are genuinely unknown rather than absent.
+	 * 
+	 * @param diea {@link DIEAggregate} of a func 
+	 * @return true if the DIE asserts nothing about the function's signature
+	 */
+	public static boolean hasNoSignatureInformation(DIEAggregate diea) {
+		DIEAggregate typeRef = diea.getTypeRef();
+		return diea.getFunctionParamList().isEmpty() // no params
+			&& diea.getChildren(DW_TAG_unspecified_parameters).isEmpty() // not varargs
+			&& !diea.getBool(DW_AT_prototyped, false) // not prototyped
+			&& (typeRef == null // completely missing a return type value 
+				|| typeRef.getTag() == DW_TAG_unspecified_type); // or an unspecified type
+	}
+
+	public static AddressRange getFuncBody(DIEAggregate diea, boolean flattenDisjoint)
+			throws IOException {
+		// TODO: dw_at_entry_pc is also sometimes available, typically in things like inlined_subroutines
+		DWARFProgram dprog = diea.getProgram();
+		DWARFRangeList bodyRangeList = getFuncBodyRanges(diea);
+		if (bodyRangeList.isEmpty()) {
+			return null;
+		}
+		DWARFRange bodyRange =
+			flattenDisjoint ? bodyRangeList.getFlattenedRange() : bodyRangeList.getFirst();
+		return dprog.getAddressRange(bodyRange, true);
+	}
+
+	public static DWARFRangeList getFuncBodyRanges(DIEAggregate diea) throws IOException {
+		DWARFRange body = diea.getPCRange();
+		if (!body.isEmpty()) {
+			return new DWARFRangeList(body);
+		}
+		if (diea.hasAttribute(DW_AT_ranges)) {
+			return diea.getRangeList(DW_AT_ranges);
+		}
+		return DWARFRangeList.EMTPY;
 	}
 
 }

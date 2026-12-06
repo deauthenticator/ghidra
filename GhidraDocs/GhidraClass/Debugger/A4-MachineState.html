@@ -318,10 +318,9 @@ after a call to rand</figcaption>
 <p>Just as the Dynamic Listing is the analog of the Static Listing, the
 Memory viewer is the analog of the Bytes viewer. To open it, use
 <strong>Windows → Byte Viewer → Memory …</strong> in the menus. Its
-default configuration should be Auto PC, the same as the Dynamic
-Listing’s default. It has all the same additional Debugger features as
-the Dynamic Listing. Furthermore, bytes that have changed are displayed
-in red text.</p>
+configuration should be Auto PC, the same as the Dynamic Listing’s. It
+has all the same additional Debugger features as the Dynamic Listing.
+Furthermore, bytes that have changed are displayed in red text.</p>
 <section id="exercise-display-the-board-in-hex" class="level3">
 <h3>Exercise: Display the Board in Hex</h3>
 <p>This is a bit quick and dirty, but it works and can be useful. Your
@@ -417,6 +416,8 @@ which adds the current selection to the Watches window.</p>
 <ul>
 <li>The <strong>Expression</strong> column is the user-defined Sleigh
 expression.</li>
+<li>The <strong>Comment</strong> column is a user-defined comment,
+usually to describe the watch.</li>
 <li>The <strong>Address</strong> column is the address of the resulting
 value, if applicable. This may be in <code>register</code> space.
 Double-clicking this cell will go to the address in the Dynamic
@@ -448,7 +449,7 @@ databases in your expression. For example, to see how far a return
 address is into <code>main</code>, you could use
 <code>*:8 RSP - main</code>.</p>
 <p>For the complete specification, see the Semantic Section in the <a
-href="../../../Ghidra/Features/Decompiler/src/main/doc/sleigh.xml">Sleigh
+href="../../languages/manuals/sleigh_constructors.html#77-the-semantic-section">Sleigh
 documentation</a>.</p>
 <p>Sleigh is a bit unconventional in that its operators are typed rather
 than its variables. All variables are fixed-length bit vectors. Their

@@ -4,9 +4,9 @@
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *      http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -15,8 +15,7 @@
  */
 package ghidra.util.task;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.*;
 
 import java.awt.Container;
 import java.util.Random;
@@ -43,10 +42,6 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 	private volatile TestRunnable lastCreatedMultiThreadedTestRunner;
 
-	public RunManagerTest() {
-		super();
-	}
-
 	@Override
 	protected void testFailed(Throwable e) {
 		failed = true;
@@ -54,7 +49,7 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 	@Test
 	public void testRunNow() {
-		TestTaskListener listener = new TestTaskListener();
+		TestRunManagerListener listener = new TestRunManagerListener();
 		RunManager runManager = new RunManager(listener);
 		BasicTestRunnable runnable = new BasicTestRunnable();
 
@@ -76,7 +71,7 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 		// runnables
 		//
 
-		TestTaskListener listener = new TestTaskListener();
+		TestRunManagerListener listener = new TestRunManagerListener();
 		RunManager runManager = new RunManager(listener);
 		TimeSpecificTestRunnable firstRunnable = new TimeSpecificTestRunnable(3000);
 
@@ -105,7 +100,7 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 	@Test
 	public void testCancel_SingleRunnable() {
-		TestTaskListener listener = new TestTaskListener();
+		TestRunManagerListener listener = new TestRunManagerListener();
 		RunManager runManager = new RunManager(listener);
 
 		TimeSpecificTestRunnable runnable = new TimeSpecificTestRunnable(10000);
@@ -123,7 +118,7 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 	@Test
 	public void testCancel_MultipleRunnables() {
-		TestTaskListener listener = new TestTaskListener();
+		TestRunManagerListener listener = new TestRunManagerListener();
 		RunManager runManager = new RunManager(listener);
 
 		TimeSpecificTestRunnable runnable = new TimeSpecificTestRunnable(10000);
@@ -151,7 +146,7 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 	@Test
 	public void testRunLater() {
-		TestTaskListener listener = new TestTaskListener();
+		TestRunManagerListener listener = new TestRunManagerListener();
 		RunManager runManager = new RunManager(listener);
 
 		BasicTestRunnable runnable = new BasicTestRunnable();
@@ -165,7 +160,7 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 	@Test
 	public void testSchedule_CancelOnlyStopsCurrentRunnable() {
-		TestTaskListener listener = new TestTaskListener();
+		TestRunManagerListener listener = new TestRunManagerListener();
 		RunManager runManager = new RunManager(listener);
 
 		TimeSpecificTestRunnable runnable = new TimeSpecificTestRunnable(10000);
@@ -218,14 +213,13 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 	@Test
 	public void testSwingRunnerCallback() {
-		TestTaskListener listener = new TestTaskListener();
+		TestRunManagerListener listener = new TestRunManagerListener();
 		RunManager runManager = new RunManager(listener);
 		TestSwingRunnable runnable = new TestSwingRunnable();
 
 		runManager.runNow(runnable, "Test Swing Runnable");
 
 		waitForRunManagerToFinish(runManager);
-
 		waitForSwing();
 
 		assertTrue(runnable.hasCompleted());
@@ -233,15 +227,14 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 	}
 
 	@Test
-	public void testTaskListenerTaskCompleted() {
-		TestTaskListener listener = new TestTaskListener();
+	public void testListener_JobCompleted() {
+		TestRunManagerListener listener = new TestRunManagerListener();
 		RunManager runManager = new RunManager(listener);
 		BasicTestRunnable runnable = new BasicTestRunnable();
 
 		runManager.runNow(runnable, "Test Runnable");
 
 		waitForRunManagerToFinish(runManager);
-
 		waitForSwing();
 
 		assertEquals(0, listener.taskCancelled);
@@ -249,8 +242,8 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 	}
 
 	@Test
-	public void testTaskListenerTaskCancelled() {
-		TestTaskListener listener = new TestTaskListener();
+	public void testListener_JobCancelled() {
+		TestRunManagerListener listener = new TestRunManagerListener();
 		RunManager runManager = new RunManager(listener);
 		RunUntilCancelledTestRunnable runnable = new RunUntilCancelledTestRunnable();
 
@@ -261,13 +254,29 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 		runManager.cancelAllRunnables();
 
 		waitForRunnableToFinish(runManager, runnable);
-
-		Msg.debug(this, "before waiting");
 		waitForSwing();
-		Msg.debug(this, "after waiting");
 
 		assertEquals(0, listener.taskCompleted);
 		assertEquals(1, listener.taskCancelled);
+	}
+
+	@Test
+	public void testListener_JobFailed() {
+		TestRunManagerListener listener = new TestRunManagerListener();
+		RunManager runManager = new RunManager(listener);
+		ExceptionRunnable runnable = new ExceptionRunnable();
+
+		setErrorsExpected(true);
+		runManager.runNow(runnable, "Test Runnable");
+
+		waitForRunManagerToStart(runManager, runnable);
+
+		waitForRunManagerToFinish(runManager);
+
+		setErrorsExpected(false);
+		assertEquals(0, listener.taskCompleted);
+		assertEquals(0, listener.taskCancelled);
+		assertNotNull(listener.failedThrowable);
 	}
 
 	@Test
@@ -322,20 +331,6 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 		waitForSwing();
 		waitForComponentToBeHidden(component);
 		frame.setVisible(false);
-	}
-
-	private void waitForComponentToBeHidden(JComponent component) {
-		int numWaits = 0;
-		int sleepyTime = 100;
-		int maxWaits = 20;
-
-		while (component.isShowing() && maxWaits > numWaits++) {
-			sleep(sleepyTime);
-		}
-
-		if (numWaits >= maxWaits) {
-			Assert.fail("Component not hidden!");
-		}
 	}
 
 	@Test
@@ -395,6 +390,20 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 // Private Methods
 //==================================================================================================	
 
+	private void waitForComponentToBeHidden(JComponent component) {
+		int numWaits = 0;
+		int sleepyTime = 100;
+		int maxWaits = 20;
+
+		while (component.isShowing() && maxWaits > numWaits++) {
+			sleep(sleepyTime);
+		}
+
+		if (numWaits >= maxWaits) {
+			Assert.fail("Component not hidden!");
+		}
+	}
+
 	private void waitForRunManagerToStart(RunManager runManager, TestRunnable runnable) {
 		assertTrue("Failed waiting for runnable to start", runnable.waitForStart(MAX_WAIT_TIME));
 	}
@@ -409,10 +418,11 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 
 	private void waitForRunManagerToFinish(RunManager runManager) {
 		runManager.waitForNotBusy(MAX_WAIT_TIME);
+		waitForSwing();
 	}
 
 	private void trace(String message) {
-		System.err.println(message);
+		Msg.trace(this, message);
 	}
 
 //==================================================================================================
@@ -442,8 +452,7 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 				startBarrier.await();
 			}
 			catch (Exception e1) {
-				System.err.println("Interrupted while waiting to begin: " + getName());
-				e1.printStackTrace();
+				Msg.error(this, "Interrupted while waiting to begin: " + getName(), e1);
 			}
 
 			int runnableCount = random.nextInt(MAX_RUNNABLES_FROM_THREAD);
@@ -470,20 +479,27 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 		}
 	}
 
-	private class TestTaskListener implements TaskListener {
+	private class TestRunManagerListener implements RunManagerListener {
 		private volatile int taskCancelled;
 		private volatile int taskCompleted;
+		private volatile Throwable failedThrowable;
 
 		@Override
-		public void taskCancelled(Task task) {
-			trace("taskCancelled() - " + task);
+		public void jobCancelled() {
+			trace("jobCancelled()");
 			taskCancelled++;
 		}
 
 		@Override
-		public void taskCompleted(Task task) {
-			trace("taskCompleted()");
+		public void jobFinished() {
+			trace("jobFinished()");
 			taskCompleted++;
+		}
+
+		@Override
+		public void jobFailed(Throwable t) {
+			trace("jobFailed()");
+			failedThrowable = t;
 		}
 	}
 
@@ -534,9 +550,8 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 				delayLatch.await();
 			}
 			catch (Exception e) {
-				System.err.println(
-					"Interrupted while waiting to begin: " + testName.getMethodName());
-				e.printStackTrace();
+				Msg.error(this,
+					"Interrupted while waiting to begin: " + testName.getMethodName(), e);
 			}
 
 			try {
@@ -711,6 +726,18 @@ public class RunManagerTest extends AbstractGhidraHeadedIntegrationTest {
 			}
 			doneLatch.countDown();
 		}
+	}
 
+	private class ExceptionRunnable extends TestRunnable {
+		@Override
+		public void monitoredRun(TaskMonitor monitor) {
+			trace(getClass().getSimpleName() + " - started");
+			startLatch.countDown();
+
+			// Note: we do not countdown the doneLatch, so tests using this runnable cannot wait 
+			// for that
+
+			throw new RuntimeException("Test runnable 'unexpected exception'");
+		}
 	}
 }

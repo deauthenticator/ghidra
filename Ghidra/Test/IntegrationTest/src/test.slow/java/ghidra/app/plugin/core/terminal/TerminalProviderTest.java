@@ -15,13 +15,12 @@
  */
 package ghidra.app.plugin.core.terminal;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assume.assumeFalse;
-import static org.junit.Assume.assumeTrue;
+import static org.junit.Assert.*;
+import static org.junit.Assume.*;
 
 import java.io.File;
 import java.io.UnsupportedEncodingException;
-import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.stream.*;
@@ -57,6 +56,48 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 	ClipboardService clipboardService;
 
 	@Test
+	public void testDecodeUnicode() throws Exception {
+		// Two non-supplemental characters
+		char[] c = new char[] {
+			0x274c,
+			0x277c
+		};
+		byte[] b = new String(c).getBytes("utf8");
+
+		terminalService = addPlugin(tool, TerminalPlugin.class);
+		clipboardService = addPlugin(tool, ClipboardPlugin.class);
+		env.showFrontEndTool();
+
+		try (Terminal term = terminalService.createNullTerminal(StandardCharsets.UTF_8, out -> {
+			out.reset();
+		})) {
+			term.injectDisplayOutput(b);
+			term.injectDisplayOutput("\u001b[1D".getBytes("utf8"));
+
+			assertEquals(1, term.getCursorColumn());
+		}
+	}
+
+	@Test
+	public void testDecodeUnicode24Bit() throws Exception {
+		byte[] b = bytes(0xf0, 0x93, 0x90, 0xb3); // A supplemental character
+
+		terminalService = addPlugin(tool, TerminalPlugin.class);
+		clipboardService = addPlugin(tool, ClipboardPlugin.class);
+		env.showFrontEndTool();
+
+		try (Terminal term = terminalService.createNullTerminal(StandardCharsets.UTF_8, out -> {
+			out.reset();
+		})) {
+			term.injectDisplayOutput(b);
+			term.injectDisplayOutput(b);
+			term.injectDisplayOutput("\u001b[1D".getBytes("utf8"));
+
+			assertEquals(1, term.getCursorColumn());
+		}
+	}
+
+	@Test
 	@SuppressWarnings("resource")
 	public void testBash() throws Exception {
 		assumeFalse(SystemUtilities.isInTestingBatchMode());
@@ -75,12 +116,11 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 
 			PtyParent parent = pty.getParent();
 			PtyChild child = pty.getChild();
-			try (Terminal term = terminalService.createWithStreams(Charset.forName("UTF-8"),
+			try (Terminal term = terminalService.createWithStreams(StandardCharsets.UTF_8,
 				parent.getInputStream(), parent.getOutputStream())) {
 				term.addTerminalListener(new TerminalListener() {
 					@Override
 					public void resized(short cols, short rows) {
-						System.err.println("resized: " + cols + "x" + rows);
 						child.setWindowSize(cols, rows);
 					}
 				});
@@ -110,12 +150,11 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 
 			PtyParent parent = pty.getParent();
 			PtyChild child = pty.getChild();
-			try (Terminal term = terminalService.createWithStreams(Charset.forName("UTF-8"),
+			try (Terminal term = terminalService.createWithStreams(StandardCharsets.UTF_8,
 				parent.getInputStream(), parent.getOutputStream())) {
 				term.addTerminalListener(new TerminalListener() {
 					@Override
 					public void resized(short cols, short rows) {
-						System.err.println("resized: " + cols + "x" + rows);
 						child.setWindowSize(cols, rows);
 					}
 				});
@@ -142,12 +181,11 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 
 			PtyParent parent = pty.getParent();
 			PtyChild child = pty.getChild();
-			try (Terminal term = terminalService.createWithStreams(Charset.forName("UTF-8"),
+			try (Terminal term = terminalService.createWithStreams(StandardCharsets.UTF_8,
 				parent.getInputStream(), parent.getOutputStream())) {
 				term.addTerminalListener(new TerminalListener() {
 					@Override
 					public void resized(short cols, short rows) {
-						System.err.println("resized: " + cols + "x" + rows);
 						child.setWindowSize(cols, rows);
 					}
 				});
@@ -173,7 +211,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 				pty.getChild().session(new String[] { "C:\\Windows\\system32\\cmd.exe" }, env);
 
 			PtyParent parent = pty.getParent();
-			try (Terminal term = terminalService.createWithStreams(Charset.forName("UTF-8"),
+			try (Terminal term = terminalService.createWithStreams(StandardCharsets.UTF_8,
 				parent.getInputStream(), parent.getOutputStream())) {
 				term.setFixedSize(80, 25);
 				session.waitExited();
@@ -195,7 +233,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -227,7 +265,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -259,7 +297,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -288,7 +326,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -320,7 +358,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -349,7 +387,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -387,7 +425,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -425,7 +463,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -457,7 +495,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -489,7 +527,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -527,7 +565,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 			term.injectDisplayOutput(TEST_CONTENTS);
@@ -561,7 +599,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(40, 25);
 
@@ -589,7 +627,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(40, 25);
 
@@ -616,7 +654,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(40, 25);
 
@@ -642,7 +680,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(40, 25);
 
@@ -668,7 +706,7 @@ public class TerminalProviderTest extends AbstractGhidraHeadedDebuggerTest {
 		terminalService = addPlugin(tool, TerminalPlugin.class);
 
 		try (DefaultTerminal term = (DefaultTerminal) terminalService
-				.createNullTerminal(Charset.forName("UTF-8"), buf -> {
+				.createNullTerminal(StandardCharsets.UTF_8, buf -> {
 				})) {
 			term.setFixedSize(80, 25);
 
